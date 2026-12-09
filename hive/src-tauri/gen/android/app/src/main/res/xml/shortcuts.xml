@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gen12: static launcher shortcuts for Hive. Account shortcuts are
+     dynamic (published at runtime by HiveShortcuts); these two are the
+     always-present entries. Icons reuse the gen11 amber hexagon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="hive_home"
+        android:enabled="true"
+        android:icon="@drawable/ic_hive_large"
+        android:shortcutShortLabel="@string/hive_shortcut_home_short"
+        android:shortcutLongLabel="@string/hive_shortcut_home_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="hive://home"
+            android:targetPackage="mod.ldjx.accountmanager"
+            android:targetClass="com.ldjx.accountmanager.HiveDispatchActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="hive_needsyou"
+        android:enabled="true"
+        android:icon="@drawable/ic_hive_large"
+        android:shortcutShortLabel="@string/hive_shortcut_needsyou_short"
+        android:shortcutLongLabel="@string/hive_shortcut_needsyou_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="hive://needsyou"
+            android:targetPackage="mod.ldjx.accountmanager"
+            android:targetClass="com.ldjx.accountmanager.HiveDispatchActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

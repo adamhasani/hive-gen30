@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gen12: labels for the static launcher shortcuts (aapt2 requires
+     @string references for shortcut labels, never literals). -->
+<resources>
+    <string name="hive_shortcut_home_short">Beranda Hive</string>
+    <string name="hive_shortcut_home_long">Buka Beranda Hive</string>
+    <string name="hive_shortcut_needsyou_short">Perlu kamu</string>
+    <string name="hive_shortcut_needsyou_long">Buka ruang Perlu kamu</string>
+</resources>

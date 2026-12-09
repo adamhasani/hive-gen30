@@ -1,0 +1,20922 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+
+function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
+  const raw = prov?.name ?? "";
+  return raw ? t(raw) : "";
+}
+
+function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null | undefined): string {
+  const raw = prov?.shortName ?? "";
+  return raw ? t(raw) : "";
+}
+
+const UI_PHRASE_ALIASES: ReadonlySet<string> = new Set([
+  "open conversation", "open chat", "start conversation", "new conversation",
+  "new chat", "sign in", "log in", "login", "create account", "get started",
+  "打开会话", "打开对话", "点击打开会话", "开启对话", "新对话", "新建对话",
+  "登录", "注册", "开始使用",
+]);
+
+function localizeAccountAlias(alias: string | null | undefined): string {
+  const clean = (alias ?? "").trim();
+  // gen8-B7: a stored alias that is really a page UI label ("Open
+  // conversation") must never be the row title — show the generic
+  // signed-in label until a real identity is detected.
+  if (UI_PHRASE_ALIASES.has(clean.toLowerCase())) return t("已登录账号");
+  return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
+}
+
+// gen8.1: generic placeholders that can sit in the alias slot without
+// identifying the account (the Rust probe stores "已登录账号" until a
+// real identity is detected). They are not names.
+const ACCOUNT_NAME_PLACEHOLDERS: ReadonlySet<string> = new Set([
+  "已登录账号",
+  "signed-in account",
+  "akun yang sudah login",
+  "pending sign-in",
+]);
+
+// gen8.1: the one place that decides what an account is CALLED in list
+// rows and headers. Chain: the user's own name (custom alias) → the
+// detected account identity (email / display name the probe stored in
+// the alias) → the provider name. Never blank, never a UI phrase, never
+// a placeholder — gen-8 could render a row with no title at all when
+// the alias held only a placeholder.
+function resolveAccountDisplayName(
+  acc: Pick<AccountRecord, "alias" | "providerId">,
+  prov?: Pick<ProviderInfo, "name"> | null,
+): string {
+  const alias = (acc.alias ?? "").trim();
+  if (
+    alias &&
+    !UI_PHRASE_ALIASES.has(alias.toLowerCase()) &&
+    !ACCOUNT_NAME_PLACEHOLDERS.has(alias.toLowerCase())
+  ) {
+    return localizeAccountAlias(acc.alias);
+  }
+  return (prov ? localizeProviderName(prov) : "") || acc.providerId;
+}
+import "./styles.css";
+import "./styles-desktop.css";
+import type {
+  AccountKey,
+  AccountRecord,
+  AiReplyNotificationPayload,
+  CommunityQrInfo,
+  CueDirectChatRecord,
+  CustomProviderRecord,
+  DirectApprovalOption,
+  DirectChatTopic,
+  DirectUploadAttachment,
+  DownloadNoticeEvent,
+  ExternalAgentKind,
+  ExternalAgentRecord,
+  ExportSyncBundleResponse,
+  GroupChatMessage,
+  GroupChatRecord,
+  GroupMemberRole,
+  GroupSharedSkill,
+  GroupWorkflowMode,
+  ImportSyncBundleResponse,
+  InstallUpdateOutcome,
+  HiveUpdateManifest,
+  CloudSyncConfigQrResult,
+  CloudSyncProvider,
+  CloudSyncPushResult,
+  CloudSyncTestResult,
+  LanSyncShareInfo,
+  ManagerSnapshot,
+  NotificationClickTarget,
+  PromptTemplate,
+  ProviderId,
+  ProviderInfo,
+  ProxyPool,
+  ProxyTestResult,
+  QuotaDetail,
+  ScanQrResult,
+  SiteAdaptersSnapshot,
+  SubscriptionNode,
+  SyncImportSummary,
+  ThemeMode,
+  UpdateCheckResult,
+  UpdateProgressEvent,
+} from "./types";
+
+type AccountDraft = {
+  draft: string;
+  proxyDraft: string;
+  proxyViaRelayDraft?: boolean;
+  proxyPoolIdDraft: string;
+  proxyPoolNodeIdDraft: string;
+  locationDraft?: string;
+  timezoneDraft: string;
+  cookieDraft?: string;
+  cookieImporting?: boolean;
+  webHistorySyncing?: boolean;
+  error?: string;
+  saving?: boolean;
+  proxyTesting?: boolean;
+  proxyTestResult?: ProxyTestResult | null;
+  confirmClear?: boolean;
+  lightweightChat?: boolean;
+};
+
+/* GEN-9 Workstream 2 — per-account "Lokasi" (location) presets.
+   A location is a presentation layer over the existing per-account proxy
+   plumbing: picking a region pins the account to a proxy-pool node whose
+   name matches that region (when one exists) and aligns the account
+   timezone with the region, so the account's web session presents a
+   consistent network location. The region label itself is stored
+   locally (v9.locations.v1, keyed providerId:uuid); the actual routing
+   is the account's existing proxyPoolId/proxyPoolNodeId binding, which
+   the native session layer already applies per account. No proxy
+   endpoints are hardcoded here — the user supplies the pool/nodes. */
+type HiveLocationPreset = {
+  id: string;
+  label: string;
+  timezone: string;
+  nodeKeywords: string[];
+};
+
+const LOCATION_PRESETS: HiveLocationPreset[] = [
+  { id: "", label: "Tanpa lokasi khusus", timezone: "", nodeKeywords: [] },
+  { id: "us", label: "Amerika Serikat", timezone: "America/New_York", nodeKeywords: ["united states", "amerika", "usa", "us-", "us ", "new york", "los angeles", "chicago", "dallas", "seattle", "virginia", "oregon", "california", "silicon"] },
+  { id: "gb", label: "Inggris (UK)", timezone: "Europe/London", nodeKeywords: ["united kingdom", "inggris", "london", "uk-", "uk ", "gb-"] },
+  { id: "de", label: "Jerman", timezone: "Europe/Berlin", nodeKeywords: ["germany", "jerman", "frankfurt", "berlin", "nuremberg", "de-", "de "] },
+  { id: "nl", label: "Belanda", timezone: "Europe/Amsterdam", nodeKeywords: ["netherlands", "belanda", "amsterdam", "nl-", "nl "] },
+  { id: "fr", label: "Prancis", timezone: "Europe/Paris", nodeKeywords: ["france", "prancis", "paris", "fr-", "fr "] },
+  { id: "ca", label: "Kanada", timezone: "America/Toronto", nodeKeywords: ["canada", "kanada", "toronto", "vancouver", "montreal", "ca-", "ca "] },
+  { id: "au", label: "Australia", timezone: "Australia/Sydney", nodeKeywords: ["australia", "sydney", "melbourne", "au-", "au "] },
+  { id: "jp", label: "Jepang", timezone: "Asia/Tokyo", nodeKeywords: ["japan", "jepang", "tokyo", "osaka", "jp-", "jp "] },
+];
+
+const HIVE_LOCATIONS_KEY = "v9.locations.v1";
+
+function hiveLocationLoad(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HIVE_LOCATIONS_KEY) || "{}") as Record<string, string>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function hiveLocationFor(providerId: string, uuid: string): string {
+  return hiveLocationLoad()[`${providerId}:${uuid}`] ?? "";
+}
+
+function hiveLocationSave(providerId: string, uuid: string, region: string): void {
+  const map = hiveLocationLoad();
+  const key = `${providerId}:${uuid}`;
+  if (region) map[key] = region;
+  else delete map[key];
+  try {
+    localStorage.setItem(HIVE_LOCATIONS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+function hiveLocationPreset(id: string): HiveLocationPreset {
+  return LOCATION_PRESETS.find((p) => p.id === id) ?? LOCATION_PRESETS[0];
+}
+
+const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
+  { label: "跟随系统", value: "" },
+  { label: "纽约", value: "America/New_York" },
+  { label: "洛杉矶", value: "America/Los_Angeles" },
+  { label: "伦敦", value: "Europe/London" },
+  { label: "东京", value: "Asia/Tokyo" },
+  { label: "新加坡", value: "Asia/Singapore" },
+  { label: "上海", value: "Asia/Shanghai" },
+  { label: "UTC", value: "UTC" },
+];
+
+type ProxyPoolNodeTestResult = {
+  nodeId?: string;
+  proxy: string;
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+};
+
+type ProxyPoolSubLatency = {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+};
+
+type AccountProxyHealthResult = {
+  providerId: ProviderId;
+  uuid: string;
+  configured: boolean;
+  ok: boolean;
+  latencyMs: number | null;
+  message: string;
+  routeLabel?: string;
+};
+
+const proxyHealthMap = new Map<string, AccountProxyHealthResult>();
+let proxyHealthInFlight = false;
+
+function proxyHealthKey(providerId: ProviderId, uuid: string): string {
+  return `${providerId}:${uuid}`;
+}
+
+function resolvePoolNodeDisplayName(pool: ProxyPool, nodeId: string | null | undefined): string | null {
+  const clean = (nodeId ?? "").trim();
+  if (!clean) return null;
+  if (clean.startsWith("manual:")) {
+    return clean.slice("manual:".length);
+  }
+  const found = (pool.subscriptionNodes ?? []).find((n) => n.enabled && n.id === clean);
+  return found ? found.name : null;
+}
+
+function resolveAccountPoolSummary(
+  snapshot: ManagerSnapshot,
+  acc: AccountRecord
+): { poolName: string; pinnedNodeName: string | null } | null {
+  if (!acc.proxyPoolId) return null;
+  const pool = (snapshot.proxyPools ?? []).find((pl) => pl.id === acc.proxyPoolId);
+  if (!pool) return null;
+  return {
+    poolName: pool.name,
+    pinnedNodeName: resolvePoolNodeDisplayName(pool, acc.proxyPoolNodeId),
+  };
+}
+
+function resolveProxyPoolTestProviderId(
+  selected: AccountKey[],
+  fallback: ProviderId,
+  isSubTab: boolean,
+  providers: ProviderInfo[]
+): ProviderId {
+  if (selected.length > 0) {
+    const overseas = selected.find((a) => a.providerId !== "xiaodou");
+    return overseas ? overseas.providerId : selected[0].providerId;
+  }
+  if (isSubTab && fallback === "xiaodou") {
+    const overseasProvider = providers.find((p) => p.id !== "xiaodou");
+    return overseasProvider ? overseasProvider.id : fallback;
+  }
+  return fallback;
+}
+
+async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
+  if (proxyHealthInFlight) return;
+  proxyHealthInFlight = true;
+  try {
+    const list = await invoke<AccountProxyHealthResult[]>("check_accounts_proxy_health", {
+      providerId,
+    });
+    for (const item of list) {
+      proxyHealthMap.set(proxyHealthKey(item.providerId, item.uuid), item);
+    }
+    if (modal.kind === "none") {
+      rerenderPreservingScroll();
+    }
+  } catch {
+  } finally {
+    proxyHealthInFlight = false;
+  }
+}
+
+const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
+
+type ModalMode =
+  | { kind: "none" }
+  | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
+  | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
+  | { kind: "remove"; account: AccountRecord }
+  | {
+      kind: "proxy-pool";
+      poolId: string | null;
+      nameDraft: string;
+      proxiesDraft: string;
+      timezoneDraft: string;
+      bypassTunDraft: boolean;
+      selectedAccounts: AccountKey[];
+      sourceTab: "sub" | "manual";
+      subUrlDraft: string;
+      subFilterDraft: string;
+      subNodes: SubscriptionNode[];
+      subFetching?: boolean;
+      subError?: string;
+      subTestMap?: Record<string, ProxyPoolSubLatency>;
+      testing?: boolean;
+      testResults?: ProxyPoolNodeTestResult[];
+      saving?: boolean;
+      error?: string;
+      relayEnabledDraft: boolean;
+      relayPoolIdDraft: string;
+      relayNodeIdDraft: string;
+      relayManualUrlDraft: string;
+      relayBypassTunDraft: boolean;
+      relaySaving?: boolean;
+      relayError?: string;
+      relaySavedMsg?: string;
+    }
+  | {
+      kind: "group";
+      group?: GroupChatRecord;
+      nameDraft: string;
+      selectedMembers: AccountKey[];
+      error?: string;
+      saving?: boolean;
+    }
+  | {
+      kind: "group-knowledge";
+      group: GroupChatRecord;
+      tab: "context" | "skills" | "roles" | "adapters";
+      contextDraft: string;
+      skillsDraft: GroupSharedSkill[];
+      rolesDraft: GroupMemberRole[];
+      skillNameDraft: string;
+      skillDescDraft: string;
+      skillContentDraft: string;
+      editingSkillId: string | null;
+      adaptersSnap?: SiteAdaptersSnapshot | null;
+      adaptersJsonDraft: string;
+      adaptersLoaded?: boolean;
+      error?: string;
+      saving?: boolean;
+    }
+  | {
+      kind: "external-agents";
+      editingId: string | null;
+      formKind: ExternalAgentKind;
+      nameDraft: string;
+      baseUrlDraft: string;
+      apiKeyDraft: string;
+      modelDraft: string;
+      commandDraft: string;
+      argsDraft: string;
+      workdirDraft: string;
+      error?: string;
+      saving?: boolean;
+    }
+  | { kind: "delete-group"; group: GroupChatRecord }
+  | {
+      kind: "settings";
+      minimizeToTray: boolean;
+      globalShortcut: string;
+      autoApprove: boolean;
+      isolateSameProxyKeepAlive: boolean;
+      silentSyncIntervalMins: number;
+      enableProtocolTransport: boolean;
+      uiZoomPercent: number;
+      replyNotificationEnabled: boolean;
+      replySoundEnabled: boolean;
+      replySoundPreset: string;
+      replySoundVolume: number;
+      replySoundCustomName: string | null;
+      replySoundCustomDataUrl: string | null;
+      clearReplySoundCustom: boolean;
+      notifyOnlyWhenBackground: boolean;
+      error?: string;
+      saving?: boolean;
+    }
+  | {
+      kind: "sync";
+      tab: "lan" | "webdav" | "file";
+      includeProxy: boolean;
+      selectedAccountKeys: string[];
+      accountPickerExpanded: boolean;
+      relayEnabled: boolean;
+      relayUrlDraft: string;
+      lanSharePassDraft: string;
+      lanShareInfo?: LanSyncShareInfo | null;
+      lanShareBusy?: boolean;
+      lanPullAddrDraft: string;
+      lanPullPassDraft: string;
+      lanPullBusy?: boolean;
+      lanScanBusy?: boolean;
+      cloudProvider: CloudSyncProvider;
+      cloudDraftsByProvider?: Partial<
+        Record<
+          CloudSyncProvider,
+          {
+            url: string;
+            username: string;
+            password: string;
+            filename: string;
+            authHeaderName: string;
+            authToken: string;
+            gistId: string;
+            slotId: string;
+          }
+        >
+      >;
+      webdavUrlDraft: string;
+      webdavUserDraft: string;
+      webdavPassDraft: string;
+      webdavFilenameDraft: string;
+      cloudAuthHeaderDraft: string;
+      cloudAuthTokenDraft: string;
+      cloudGistIdDraft: string;
+      cloudSlotIdDraft: string;
+      webdavSyncPassDraft: string;
+      webdavAutoEnabled: boolean;
+      webdavAutoPullStartup: boolean;
+      cloudAutoPushOnAuth: boolean;
+      cloudAutoPullOnResume: boolean;
+      webdavAutoIntervalMins: number;
+      webdavAutoIncludeProxy: boolean;
+      webdavTestBusy?: boolean;
+      webdavPushBusy?: boolean;
+      webdavPullBusy?: boolean;
+      webdavAutoSaving?: boolean;
+      cloudConfigQr?: CloudSyncConfigQrResult | null;
+      cloudConfigQrBusy?: boolean;
+      cloudConfigImportDraft: string;
+      cloudConfigImportBusy?: boolean;
+      webdavHint?: string;
+      fileExportPassDraft: string;
+      fileExportResult?: ExportSyncBundleResponse | null;
+      fileExportBusy?: boolean;
+      fileImportJsonDraft: string;
+      fileImportFileName?: string;
+      fileImportPassDraft: string;
+      fileImportBusy?: boolean;
+      importSummary?: SyncImportSummary | null;
+      copyHint?: string;
+      error?: string;
+    }
+  | { kind: "update" }
+  | { kind: "community"; loading: boolean; data: CommunityQrInfo | null; error?: string }
+  | { kind: "cue-auth"; providerId?: ProviderId; uuid: string }
+  | { kind: "relay-intro"; providerId: ProviderId; uuid: string }
+  | {
+      kind: "custom-provider";
+      nameDraft: string;
+      shortNameDraft: string;
+      entryUrlDraft: string;
+      allowedHostsDraft: string;
+      saving?: boolean;
+      error?: string;
+    }
+  | {
+      kind: "prompt-templates";
+      editingId: string | null;
+      shortcutDraft: string;
+      titleDraft: string;
+      contentDraft: string;
+      saving?: boolean;
+      error?: string;
+    }
+  | {
+      kind: "dashboard";
+      providerFilter: string;
+      statusFilter: "all" | "alerts" | "available";
+      refreshingAll?: boolean;
+    };
+
+let directTopicsOpen = false;
+let pendingScrollMessageId: string | null = null;
+let dashboardProviderFilter = "all";
+let dashboardStatusFilter: "all" | "alerts" | "available" = "all";
+let dashboardRefreshingAll = false;
+
+const UNREAD_STORAGE_KEY = "maam_unread_counts_v1";
+let unreadCountsMap: Record<string, number> = loadUnreadCountsMap();
+
+function loadUnreadCountsMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(UNREAD_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const out: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "number" && v > 0) {
+            out[k] = Math.floor(v);
+          }
+        }
+        return out;
+      }
+    }
+  } catch {
+  }
+  return {};
+}
+
+function saveUnreadCountsMap(): void {
+  try {
+    localStorage.setItem(UNREAD_STORAGE_KEY, JSON.stringify(unreadCountsMap));
+  } catch {
+  }
+}
+
+function unreadKeyForGroup(groupId: string): string {
+  return `group:${groupId}`;
+}
+
+function unreadKeyForAccount(providerId: string, uuid: string): string {
+  return `acc:${providerId}:${uuid}`;
+}
+
+function getUnreadCount(key: string): number {
+  return unreadCountsMap[key] ?? 0;
+}
+
+function totalUnreadCount(): number {
+  let sum = 0;
+  for (const v of Object.values(unreadCountsMap)) {
+    sum += v;
+  }
+  return sum;
+}
+
+function clearUnreadForTarget(key: string): boolean {
+  if (!unreadCountsMap[key]) return false;
+  delete unreadCountsMap[key];
+  saveUnreadCountsMap();
+  return true;
+}
+
+function incrementUnreadForTarget(key: string): void {
+  unreadCountsMap[key] = (unreadCountsMap[key] ?? 0) + 1;
+  saveUnreadCountsMap();
+}
+
+function clearUnreadForActiveSelection(state: ManagerSnapshot | null): boolean {
+  if (!state) return false;
+  if (viewMode === "groups" && state.activeGroupId) {
+    return clearUnreadForTarget(unreadKeyForGroup(state.activeGroupId));
+  }
+  if (viewMode === "provider" && state.activeAccount) {
+    return clearUnreadForTarget(
+      unreadKeyForAccount(state.activeAccount.providerId, state.activeAccount.uuid)
+    );
+  }
+  return false;
+}
+
+function renderUnreadBadgeHtml(count: number, cls = "wx-unread-badge"): string {
+  if (count <= 0) return "";
+  return `<span class="${cls}">${count > 99 ? "99+" : count}</span>`;
+}
+
+let cueStageBusy = false;
+let cueTokenDraft = "";
+let cueStageError = "";
+let cueShowTokenPaste = false;
+let cueDirectSending = false;
+let dotCallbackDraft = "";
+let dotShowManualPaste = false;
+type XiaodouQrState = {
+  uuid: string;
+  token: string;
+  qrDataUrl: string;
+  status: "loading" | "new" | "scanned" | "confirmed" | "expired" | "refused" | "error";
+  message?: string;
+};
+let xiaodouQrState: XiaodouQrState | null = null;
+let xiaodouQrPollTimer: number | null = null;
+let xiaodouQrPollingInflight = false;
+let xiaodouCookieDraft = "";
+let xiaodouLoginTab: "sms" | "qr" | "cookie" = "sms";
+let xiaodouSmsHint = "";
+
+function clearXiaodouAuthDrafts(): void {
+  stopXiaodouQrPolling();
+  xiaodouQrState = null;
+  xiaodouCookieDraft = "";
+  xiaodouSmsHint = "";
+}
+
+function stopXiaodouQrPolling(): void {
+  if (xiaodouQrPollTimer !== null) {
+    window.clearInterval(xiaodouQrPollTimer);
+    xiaodouQrPollTimer = null;
+  }
+  xiaodouQrPollingInflight = false;
+}
+
+async function loadXiaodouQrCode(uuid: string): Promise<void> {
+  stopXiaodouQrPolling();
+  xiaodouQrState = {
+    uuid,
+    token: "",
+    qrDataUrl: "",
+    status: "loading",
+  };
+  rerenderPreservingScroll();
+  try {
+    const res = await invoke<{ token: string; qrDataUrl: string; expireTime: number }>(
+      "start_xiaodou_qr_login",
+      { uuid }
+    );
+    if (xiaodouQrState?.uuid !== uuid) return;
+    xiaodouQrState = {
+      uuid,
+      token: res.token,
+      qrDataUrl: res.qrDataUrl,
+      status: "new",
+    };
+    rerenderPreservingScroll();
+  } catch (err) {
+    if (xiaodouQrState?.uuid !== uuid) return;
+    xiaodouQrState = {
+      uuid,
+      token: "",
+      qrDataUrl: "",
+      status: "error",
+      message: String(err),
+    };
+    rerenderPreservingScroll();
+  }
+}
+
+function ensureXiaodouQrLifecycle(
+  target:
+    | {
+        providerId: ProviderId;
+        uuid: string;
+        account?: AccountRecord;
+      }
+    | null
+): void {
+  const needsQr = Boolean(
+    target &&
+      target.providerId === "xiaodou" &&
+      target.account &&
+      target.account.authState !== "authenticated" &&
+      xiaodouLoginTab === "qr"
+  );
+  if (!needsQr || !target) {
+    stopXiaodouQrPolling();
+    return;
+  }
+  const uuid = target.uuid;
+  if (!xiaodouQrState || xiaodouQrState.uuid !== uuid) {
+    void loadXiaodouQrCode(uuid);
+    return;
+  }
+  if (xiaodouQrState.status !== "new" && xiaodouQrState.status !== "scanned") {
+    stopXiaodouQrPolling();
+    return;
+  }
+  if (xiaodouQrPollTimer !== null) {
+    return;
+  }
+  xiaodouQrPollTimer = window.setInterval(async () => {
+    if (
+      xiaodouQrPollingInflight ||
+      !xiaodouQrState ||
+      xiaodouQrState.uuid !== uuid ||
+      !xiaodouQrState.token ||
+      (xiaodouQrState.status !== "new" && xiaodouQrState.status !== "scanned")
+    ) {
+      return;
+    }
+    xiaodouQrPollingInflight = true;
+    const tok = xiaodouQrState.token;
+    try {
+      const res = await invoke<{
+        status: "new" | "scanned" | "confirmed" | "expired" | "refused" | "error";
+        message?: string | null;
+        snapshot?: ManagerSnapshot | null;
+      }>("poll_xiaodou_qr_login", { uuid, token: tok });
+      if (!xiaodouQrState || xiaodouQrState.uuid !== uuid || xiaodouQrState.token !== tok) {
+        return;
+      }
+      if (res.status === "confirmed") {
+        clearXiaodouAuthDrafts();
+        cueStageError = "";
+        if (res.snapshot) {
+          snapshot = res.snapshot;
+        }
+        rerenderPreservingScroll();
+        return;
+      }
+      const changed =
+        xiaodouQrState.status !== res.status ||
+        (xiaodouQrState.message ?? "") !== (res.message ?? "");
+      xiaodouQrState.status = res.status;
+      if (res.message !== undefined) {
+        xiaodouQrState.message = res.message ?? undefined;
+      }
+      if (res.status === "expired" || res.status === "refused" || res.status === "error") {
+        stopXiaodouQrPolling();
+      }
+      if (changed) {
+        rerenderPreservingScroll();
+      }
+    } catch (err) {
+      stopXiaodouQrPolling();
+      if (xiaodouQrState && xiaodouQrState.uuid === uuid) {
+        xiaodouQrState.status = "error";
+        xiaodouQrState.message = String(err);
+        rerenderPreservingScroll();
+      }
+    } finally {
+      xiaodouQrPollingInflight = false;
+    }
+  }, 2000);
+}
+let harkStageBusy = false;
+let harkStageError = "";
+let directSearchOpen = false;
+let directSearchQuery = "";
+let groupSearchOpen = false;
+let groupSearchQuery = "";
+type DirectDraftAttachment = {
+  name: string;
+  mimeType: string;
+  size: number;
+  isBinary: boolean;
+  textContent?: string;
+  dataBase64?: string;
+  previewDataUrl?: string;
+};
+const cueDirectDrafts: Record<string, string> = {};
+const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
+
+type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
+
+const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
+  muse: { src: "/logos/muse.png", fullBleed: true },
+  hark: { src: "/logos/hark.svg", fullBleed: false, monoDark: true },
+  cue: { src: "/logos/cue.png", fullBleed: true },
+  xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
+  dot: { src: "/logos/dot.png", fullBleed: false },
+};
+
+const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
+  {
+    name: "极致简洁中文",
+    description: "约束各成员直接给结论和关键点，禁止寒暄和铺垫。",
+    content: "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。",
+  },
+  {
+    name: "架构与风险评审",
+    description: "从稳定性、边界情况、安全性和性能四个维度输出意见。",
+    content: "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。",
+  },
+  {
+    name: "交叉事实核查",
+    description: "要求先指出前序发言或前提中的漏洞，再补充新结论。",
+    content: "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。",
+  },
+];
+
+const EXTERNAL_AGENT_PRESETS: Array<{
+  label: string;
+  kind: ExternalAgentKind;
+  name: string;
+  baseUrl: string;
+  model: string;
+  command: string;
+  args: string;
+}> = [
+  {
+    label: "OpenAI",
+    kind: "openai_api",
+    name: "GPT-4o",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o",
+    command: "",
+    args: "",
+  },
+  {
+    label: "DeepSeek",
+    kind: "openai_api",
+    name: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    command: "",
+    args: "",
+  },
+  {
+    label: "Ollama 本地",
+    kind: "openai_api",
+    name: "Ollama-Qwen",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:14b",
+    command: "",
+    args: "",
+  },
+  {
+    label: "Claude CLI",
+    kind: "local_cli",
+    name: "Claude-Code",
+    baseUrl: "",
+    model: "",
+    command: "claude",
+    args: "-p",
+  },
+  {
+    label: "Codex CLI",
+    kind: "local_cli",
+    name: "Codex-CLI",
+    baseUrl: "",
+    model: "",
+    command: "codex",
+    args: "exec {prompt}",
+  },
+];
+
+const ICON_REFRESH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>`;
+const ICON_SEND_UP = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+const ICON_MIC = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`;
+const ICON_STOP = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>`;
+const ICON_NEEDS_YOU = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>`;
+const ICON_EDIT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
+const ICON_USER_PLUS = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>`;
+const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+const ICON_SETTINGS = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+const ICON_THEME_LIGHT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg>`;
+const ICON_THEME_SYSTEM = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
+const ICON_BOLT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
+const ICON_SORT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M6 12h12"/><path d="M10 18h4"/></svg>`;
+const ICON_GROUP = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01"/><path d="M12 10h.01"/><path d="M16 10h.01"/></svg>`;
+const ICON_PIN = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/><line x1="12" x2="12" y1="7" y2="13"/><line x1="15" x2="9" y1="10" y2="10"/></svg>`;
+const ICON_SYNC = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
+const ICON_HIVE_SPACES = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18"/><path d="M9 9v12"/></svg>`;
+const ICON_HIVE_MEDIA = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="M21 15l-5-5-9 9"/></svg>`;
+
+const ICON_HIVE_AVATARS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>`;
+const ICON_QR_SCAN = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" x2="17" y1="12" y2="12"/></svg>`;
+const ICON_COPY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const ICON_SEARCH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+const ICON_EXPORT = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`;
+const ICON_CONTACTS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
+const ICON_ME = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>`;
+const ICON_PLUS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+const ICON_GLOBE = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>`;
+const ICON_CHAT_BUBBLE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+const ICON_CONTACTS_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
+const ICON_POOL_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M11.5 3a15 15 0 0 0 0 18"/><path d="M12.5 3a15 15 0 0 1 0 18"/></svg>`;
+const ICON_MORE_DOTS = `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
+const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
+const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
+const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
+const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
+const ICON_DASHBOARD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`;
+const ICON_TEMPLATE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
+const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
+
+const CUSTOM_SITE_PRESETS: Array<{ name: string; shortName: string; entryUrl: string; allowedHosts: string }> = [
+  { name: "ChatGPT", shortName: "GPT", entryUrl: "https://chatgpt.com/", allowedHosts: "auth.openai.com, openai.com" },
+  { name: "Claude", shortName: "Claude", entryUrl: "https://claude.ai/", allowedHosts: "accounts.google.com" },
+  { name: "Gemini", shortName: "Gemini", entryUrl: "https://gemini.google.com/", allowedHosts: "accounts.google.com" },
+  { name: "DeepSeek", shortName: "DS", entryUrl: "https://chat.deepseek.com/", allowedHosts: "" },
+  { name: "Kimi", shortName: "Kimi", entryUrl: "https://kimi.moonshot.cn/", allowedHosts: "kimi.com" },
+  { name: "Grok", shortName: "Grok", entryUrl: "https://grok.com/", allowedHosts: "x.ai, accounts.x.ai" },
+];
+
+function customProviderBadgeColor(providerId: string): string {
+  const palette = ["#2563eb", "#7c3aed", "#059669", "#d97706", "#db2777", "#0891b2"];
+  let hash = 0;
+  for (let i = 0; i < providerId.length; i += 1) {
+    hash = (hash * 31 + providerId.charCodeAt(i)) >>> 0;
+  }
+  return palette[hash % palette.length];
+}
+
+function findBestAvailableAccount(
+  state: ManagerSnapshot,
+  providerId: string,
+  excludeUuid?: string
+): AccountRecord | null {
+  const candidates = state.accounts.filter((a) => {
+    if (a.providerId !== providerId) return false;
+    if (excludeUuid && a.uuid === excludeUuid) return false;
+    if (a.authState !== "authenticated") return false;
+    if (findAccountPageError(state, a)) return false;
+    const presence = resolveAccountPresence(state, a);
+    if (presence.state === "limited" || presence.state === "offline") return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    const ra = typeof a.quotaPercent === "number" ? Math.max(0, 100 - a.quotaPercent) : 50;
+    const rb = typeof b.quotaPercent === "number" ? Math.max(0, 100 - b.quotaPercent) : 50;
+    return rb - ra;
+  });
+  return candidates[0];
+}
+
+interface GlobalSearchHit {
+  kind: "group" | "direct";
+  groupId?: string;
+  providerId?: string;
+  accountUuid?: string;
+  topicId?: string | null;
+  msgId: string;
+  title: string;
+  badge: string;
+  snippet: string;
+  createdAtMs: number;
+}
+
+function makeSearchSnippet(content: string, queryLower: string): string {
+  const flat = content.replace(/\s+/g, " ").trim();
+  const idx = flat.toLowerCase().indexOf(queryLower);
+  if (idx < 0) return flat.slice(0, 72);
+  const start = Math.max(0, idx - 18);
+  const end = Math.min(flat.length, idx + queryLower.length + 46);
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+}
+
+function searchAllMessages(state: ManagerSnapshot, rawQuery: string, limit = 24): GlobalSearchHit[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+  const hits: GlobalSearchHit[] = [];
+  const provMap = new Map(state.providers.map((p) => [p.id, p]));
+  const accMap = new Map(state.accounts.map((a) => [`${a.providerId}:${a.uuid}`, a]));
+  const extMap = new Map((state.externalAgents ?? []).map((e) => [e.id, e]));
+
+  for (const g of state.groupChats) {
+    for (let i = g.messages.length - 1; i >= 0; i -= 1) {
+      const m = g.messages[i];
+      if (!m.content || !m.content.toLowerCase().includes(q)) continue;
+      hits.push({
+        kind: "group",
+        groupId: g.id,
+        msgId: m.id,
+        title: g.name,
+        badge: m.senderName || (m.role === "user" ? t("我") : t("群聊")),
+        snippet: makeSearchSnippet(m.content, q),
+        createdAtMs: m.createdAtMs,
+      });
+    }
+  }
+
+  for (const dc of state.cueDirectChats ?? []) {
+    const pid = dc.providerId ?? "cue";
+    const acc = accMap.get(`${pid}:${dc.accountUuid}`);
+    const ext = extMap.get(dc.accountUuid);
+    const prov = provMap.get(pid);
+    const title = acc?.alias || ext?.name || dc.accountUuid;
+    const badge = prov?.shortName || pid;
+
+    for (let i = dc.messages.length - 1; i >= 0; i -= 1) {
+      const m = dc.messages[i];
+      if (!m.content || !m.content.toLowerCase().includes(q)) continue;
+      hits.push({
+        kind: "direct",
+        providerId: pid,
+        accountUuid: dc.accountUuid,
+        topicId: null,
+        msgId: m.id,
+        title,
+        badge,
+        snippet: makeSearchSnippet(m.content, q),
+        createdAtMs: m.createdAtMs,
+      });
+    }
+    for (const topic of dc.archivedTopics ?? []) {
+      for (let i = topic.messages.length - 1; i >= 0; i -= 1) {
+        const m = topic.messages[i];
+        if (!m.content || !m.content.toLowerCase().includes(q)) continue;
+        hits.push({
+          kind: "direct",
+          providerId: pid,
+          accountUuid: dc.accountUuid,
+          topicId: topic.id,
+          msgId: m.id,
+          title: `${title} · ${topic.title}`,
+          badge,
+          snippet: makeSearchSnippet(m.content, q),
+          createdAtMs: m.createdAtMs,
+        });
+      }
+    }
+  }
+
+  hits.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return hits.slice(0, limit);
+}
+
+function collectDashboardAlertItems(state: ManagerSnapshot): Array<{
+  acc: AccountRecord;
+  providerName: string;
+  issueType: "logged_out" | "limited" | "cookie_expired" | "cookie_expiring" | "error";
+  issueText: string;
+  replacement: AccountRecord | null;
+}> {
+  const enabledProviders = new Map(
+    state.providers.filter((p) => p.enabled).map((p) => [p.id, p])
+  );
+  const items: Array<{
+    acc: AccountRecord;
+    providerName: string;
+    issueType: "logged_out" | "limited" | "cookie_expired" | "cookie_expiring" | "error";
+    issueText: string;
+    replacement: AccountRecord | null;
+  }> = [];
+
+  for (const acc of state.accounts) {
+    const prov = enabledProviders.get(acc.providerId);
+    if (!prov) continue;
+    const pageError = findAccountPageError(state, acc);
+    const presence = resolveAccountPresence(state, acc);
+    const cookieInfo = formatCookieExpiry(acc);
+
+    if (acc.authState === "logged_out") {
+      items.push({
+        acc,
+        providerName: localizeProviderShortName(prov),
+        issueType: "logged_out",
+        issueText: t("登录已失效"),
+        replacement: findBestAvailableAccount(state, acc.providerId, acc.uuid),
+      });
+    } else if (pageError) {
+      items.push({
+        acc,
+        providerName: localizeProviderShortName(prov),
+        issueType: "error",
+        issueText: tBackend(pageError),
+        replacement: findBestAvailableAccount(state, acc.providerId, acc.uuid),
+      });
+    } else if (presence.state === "limited") {
+      items.push({
+        acc,
+        providerName: localizeProviderShortName(prov),
+        issueType: "limited",
+        issueText: t("额度耗尽{0}", presence.resetText ? ` (${presence.resetText})` : ""),
+        replacement: findBestAvailableAccount(state, acc.providerId, acc.uuid),
+      });
+    } else if (cookieInfo && (cookieInfo.tone === "expired" || cookieInfo.tone === "critical")) {
+      items.push({
+        acc,
+        providerName: localizeProviderShortName(prov),
+        issueType: cookieInfo.tone === "expired" ? "cookie_expired" : "cookie_expiring",
+        issueText: cookieInfo.shortText,
+        replacement: findBestAvailableAccount(state, acc.providerId, acc.uuid),
+      });
+    }
+  }
+  return items;
+}
+
+const syncingMsgIds = new Set<string>();
+
+const THEME_STORAGE_KEY = "maam_theme_mode";
+const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+let themeMode: ThemeMode = loadSavedThemeMode();
+let nativeLanguageUpdate = Promise.resolve();
+
+function syncNativeLanguage(): Promise<void> {
+  const language = getLanguage();
+  nativeLanguageUpdate = nativeLanguageUpdate
+    .then(() => invoke<void>("set_app_language", { language }))
+    .catch(() => {});
+  return nativeLanguageUpdate;
+}
+
+function loadSavedThemeMode(): ThemeMode {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === "light" || raw === "dark" || raw === "system") {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "system";
+}
+
+function effectiveTheme(): "light" | "dark" {
+  if (themeMode === "system") {
+    return systemDarkQuery.matches ? "dark" : "light";
+  }
+  return themeMode;
+}
+
+function applyTheme(): void {
+  const effective = effectiveTheme();
+  document.documentElement.dataset.theme = effective;
+  void invoke("set_app_theme", {
+    mode: themeMode,
+    effectiveDark: effective === "dark",
+  }).catch(() => {});
+}
+
+function themeLabel(mode: ThemeMode): string {
+  if (mode === "dark") return t("深色");
+  if (mode === "light") return t("浅色");
+  return t("跟随");
+}
+
+function themeIcon(mode: ThemeMode): string {
+  if (mode === "dark") return ICON_THEME_DARK;
+  if (mode === "light") return ICON_THEME_LIGHT;
+  return ICON_THEME_SYSTEM;
+}
+
+function cycleThemeMode(): void {
+  themeMode = themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+  } catch {
+    // ignore storage errors
+  }
+  applyTheme();
+  rerenderPreservingScroll();
+}
+
+applyTheme();
+systemDarkQuery.addEventListener("change", () => {
+  if (themeMode === "system") {
+    applyTheme();
+    if (snapshot) {
+      rerenderPreservingScroll();
+    }
+  }
+});
+
+let snapshot: ManagerSnapshot | null = null;
+let modal: ModalMode = { kind: "none" };
+// GEN-26: account form "Lanjutan" fold state — null = per-flow
+// default (collapsed for add, open for edit); reset on modal switch.
+let hiveAcctAdvOpen: boolean | null = null;
+let optimisticSwitching: AccountKey | null = null;
+let busy = false;
+let viewMode: "provider" | "groups" = "provider";
+let mobileGroupListOpen = false;
+type MobileTab = "messages" | "contacts" | "me";
+let mobileTab: MobileTab = "messages";
+// gen8-B9: Me tab is a hub — category cells open sub-pages (Telegram /
+// OpenBot pattern) instead of dumping every feature on one long page.
+let hiveMePage: string | null = null;
+
+// gen10.1: the app settings live in the Me hub sub-pages now (mobile).
+// Errors from hub settings actions (sound file read, test notification)
+// surface here instead of in the retired settings modal.
+let hiveSettingsError: string | null = null;
+
+// gen8-B9: per-account identity colour (OpenBot pattern) — a stable
+// colour per account, hashed from its uuid, bled into list rows.
+const HIVE_ID_COLORS = ["#F5A623", "#4CC38A", "#6CB2F5", "#B18CFF", "#FF8A65", "#4DD0E1", "#F778BA", "#A3C14A"] as const;
+function hiveIdentityColor(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return HIVE_ID_COLORS[h % HIVE_ID_COLORS.length];
+}
+
+// gen14: the persona's own colour, captured from the account's muse.ai
+// page by the identity probe and persisted on the account record
+// (AccountRecord.personaColor). When present it replaces the hash
+// colour everywhere the identity colour is used; accounts without a
+// captured colour silently keep the hash colour.
+function hiveNormalizeHexColor(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const m = raw.trim().toLowerCase().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3)
+    h = h
+      .split("")
+      .map((c) => c + c)
+      .join("");
+  return "#" + h;
+}
+function hiveAccountColor(
+  acc: { uuid: string; personaColor?: string | null } | null | undefined
+): string {
+  return hiveNormalizeHexColor(acc?.personaColor) ?? hiveIdentityColor(acc?.uuid ?? "");
+}
+// gen14: contrast-safe variant of an identity colour for NAME text.
+// The hue is kept; lightness is clamped into a band that stays readable
+// on the active theme's background (light band on dark theme, dark band
+// on light theme), and washed-out colours get a saturation floor.
+function hiveInkColor(hex: string): string {
+  const dark = document.documentElement.getAttribute("data-theme") !== "light";
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  let l = (mx + mn) / 2;
+  if (mx !== mn) {
+    const d = mx - mn;
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  if (s > 0.04 && s < 0.32) s = 0.32;
+  l = dark ? Math.min(0.72, Math.max(0.58, l)) : Math.min(0.44, Math.max(0.3, l));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const mm = l - c / 2;
+  let rr = 0;
+  let gg = 0;
+  let bb = 0;
+  if (h < 60) {
+    rr = c;
+    gg = x;
+  } else if (h < 120) {
+    rr = x;
+    gg = c;
+  } else if (h < 180) {
+    gg = c;
+    bb = x;
+  } else if (h < 240) {
+    gg = x;
+    bb = c;
+  } else if (h < 300) {
+    rr = x;
+    bb = c;
+  } else {
+    rr = c;
+    bb = x;
+  }
+  const to2 = (v: number) =>
+    Math.round((v + mm) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return "#" + to2(rr) + to2(gg) + to2(bb);
+}
+// gen14: the --idc / --idc-ink custom-property pair for one account.
+function hiveIdcStyle(
+  acc: { uuid: string; personaColor?: string | null } | null | undefined
+): string {
+  const c = hiveAccountColor(acc);
+  return `--idc:${c};--idc-ink:${hiveInkColor(c)}`;
+}
+let pendingMobileViewDir = 0;
+/* GEN-29 (B2): previous rendered Me-subpage, for push/pop direction. */
+let hivePrevMePage: string | null = null;
+/* GEN-29 (B2): group stage push entrance fires only on entry. */
+let hivePrevGroupStage = false;
+let mobileQuickMenuOpen = false;
+let mobileContactQuery = "";
+let mobileMessagesQuery = "";
+let mobileGroupToolsOpen = false;
+const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
+const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
+const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
+const DESKTOP_SIDEBAR_LAYOUT_KEY = "maam_desktop_sidebar_layout_v1";
+const DESKTOP_RAIL_DEFAULT_W = 72;
+const DESKTOP_RAIL_MIN_W = 52;
+const DESKTOP_RAIL_MAX_W = 124;
+const DESKTOP_RAIL_COLLAPSE_THRESHOLD = 36;
+const DESKTOP_LIST_DEFAULT_W = 268;
+const DESKTOP_LIST_MIN_W = 180;
+const DESKTOP_LIST_MAX_W = 400;
+const DESKTOP_LIST_COLLAPSE_THRESHOLD = 130;
+
+const REPLY_SOUND_PRESETS = [
+  { id: "crystal", label: "清脆琉璃", src: "/sounds/crystal.mp3" },
+  { id: "pop", label: "轻快气泡", src: "/sounds/pop.mp3" },
+  { id: "marimba", label: "温暖木琴", src: "/sounds/marimba.mp3" },
+  { id: "piano", label: "柔和钢琴", src: "/sounds/piano.mp3" },
+] as const;
+
+function resolveReplySoundPreset(id?: string | null) {
+  const normalized = (id || "").trim().toLowerCase();
+  return REPLY_SOUND_PRESETS.find((item) => item.id === normalized) ?? REPLY_SOUND_PRESETS[0];
+}
+
+let sharedNotifyAudioCtx: AudioContext | null = null;
+let sharedNotifyAudioEl: HTMLAudioElement | null = null;
+let sharedNotifyAudioStopTimer: number | null = null;
+let lastReplySoundAt = 0;
+
+function ensureNotifyAudioContext(): AudioContext | null {
+  try {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    if (!sharedNotifyAudioCtx || sharedNotifyAudioCtx.state === "closed") {
+      sharedNotifyAudioCtx = new Ctor();
+    }
+    if (sharedNotifyAudioCtx.state === "suspended") {
+      void sharedNotifyAudioCtx.resume().catch(() => {});
+    }
+    return sharedNotifyAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+async function playBuiltInChime(vol: number): Promise<void> {
+  const ctx = ensureNotifyAudioContext();
+  if (!ctx || vol <= 0) return;
+  if (ctx.state === "suspended") {
+    try {
+      await ctx.resume();
+    } catch {
+    }
+  }
+  const t0 = ctx.currentTime;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(1, t0);
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-12, t0);
+  compressor.knee.setValueAtTime(12, t0);
+  compressor.ratio.setValueAtTime(6, t0);
+  master.connect(compressor);
+  compressor.connect(ctx.destination);
+
+  const playNote = (
+    freq: number,
+    startOffset: number,
+    duration: number,
+    mainPeak: number,
+    harmonicPeak: number
+  ) => {
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const g1 = ctx.createGain();
+    const g2 = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, t0 + startOffset);
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(freq * 2, t0 + startOffset);
+
+    g1.gain.setValueAtTime(0.0001, t0 + startOffset);
+    g1.gain.exponentialRampToValueAtTime(Math.max(0.001, mainPeak), t0 + startOffset + 0.014);
+    g1.gain.exponentialRampToValueAtTime(0.0001, t0 + startOffset + duration);
+
+    g2.gain.setValueAtTime(0.0001, t0 + startOffset);
+    g2.gain.exponentialRampToValueAtTime(Math.max(0.001, harmonicPeak), t0 + startOffset + 0.012);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + startOffset + duration * 0.85);
+
+    osc.connect(g1);
+    osc2.connect(g2);
+    g1.connect(master);
+    g2.connect(master);
+    osc.start(t0 + startOffset);
+    osc2.start(t0 + startOffset);
+    osc.stop(t0 + startOffset + duration + 0.03);
+    osc2.stop(t0 + startOffset + duration + 0.03);
+  };
+
+  playNote(880, 0, 0.18, 0.58 * vol, 0.24 * vol);
+  playNote(1318.51, 0.11, 0.28, 0.62 * vol, 0.24 * vol);
+}
+
+function playReplyNotificationSound(
+  force = false,
+  override?: { volume?: number; preset?: string | null; customDataUrl?: string | null }
+): void {
+  const now = Date.now();
+  if (!force && now - lastReplySoundAt < 1200) return;
+  lastReplySoundAt = now;
+
+  const rawVol = override?.volume ?? snapshot?.settings?.replySoundVolume ?? 85;
+  const vol = Math.max(0, Math.min(100, rawVol)) / 100;
+  if (vol <= 0) return;
+
+  const customDataUrl =
+    override && "customDataUrl" in override
+      ? override.customDataUrl ?? null
+      : snapshot?.settings?.replySoundCustomDataUrl ?? null;
+
+  const preset = resolveReplySoundPreset(
+    override && "preset" in override ? override.preset : snapshot?.settings?.replySoundPreset
+  );
+  const audioSrc =
+    customDataUrl && customDataUrl.startsWith("data:audio/") ? customDataUrl : preset.src;
+
+  void (async () => {
+    try {
+      if (sharedNotifyAudioStopTimer !== null) {
+        clearTimeout(sharedNotifyAudioStopTimer);
+        sharedNotifyAudioStopTimer = null;
+      }
+      if (sharedNotifyAudioEl) {
+        sharedNotifyAudioEl.pause();
+        sharedNotifyAudioEl.currentTime = 0;
+      }
+      const audio = new Audio(audioSrc);
+      audio.volume = vol;
+      sharedNotifyAudioEl = audio;
+      sharedNotifyAudioStopTimer = window.setTimeout(() => {
+        if (sharedNotifyAudioEl === audio) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
+        sharedNotifyAudioStopTimer = null;
+      }, 4000);
+      await audio.play();
+      return;
+    } catch {
+    }
+    try {
+      const ctx = ensureNotifyAudioContext();
+      if (ctx) {
+        if (ctx.state === "suspended") await ctx.resume();
+        const res = await fetch(audioSrc);
+        const buf = await res.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(buf);
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        const gain = ctx.createGain();
+        gain.gain.value = vol;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(0, 0, Math.min(4, decoded.duration || 4));
+        return;
+      }
+    } catch {
+    }
+    await playBuiltInChime(vol);
+  })();
+}
+
+type DesktopSidebarLayout = {
+  railVisible: boolean;
+  listVisible: boolean;
+  railWidth: number;
+  listWidth: number;
+};
+
+function loadDesktopSidebarLayout(): DesktopSidebarLayout {
+  const def: DesktopSidebarLayout = {
+    railVisible: true,
+    listVisible: true,
+    railWidth: DESKTOP_RAIL_DEFAULT_W,
+    listWidth: DESKTOP_LIST_DEFAULT_W,
+  };
+  try {
+    const raw = localStorage.getItem(DESKTOP_SIDEBAR_LAYOUT_KEY);
+    if (!raw) return def;
+    const p = JSON.parse(raw) as Partial<DesktopSidebarLayout>;
+    return {
+      railVisible: typeof p.railVisible === "boolean" ? p.railVisible : true,
+      listVisible: typeof p.listVisible === "boolean" ? p.listVisible : true,
+      railWidth:
+        typeof p.railWidth === "number" && Number.isFinite(p.railWidth)
+          ? Math.max(DESKTOP_RAIL_MIN_W, Math.min(DESKTOP_RAIL_MAX_W, Math.round(p.railWidth)))
+          : DESKTOP_RAIL_DEFAULT_W,
+      listWidth:
+        typeof p.listWidth === "number" && Number.isFinite(p.listWidth)
+          ? Math.max(DESKTOP_LIST_MIN_W, Math.min(DESKTOP_LIST_MAX_W, Math.round(p.listWidth)))
+          : DESKTOP_LIST_DEFAULT_W,
+    };
+  } catch {
+    return def;
+  }
+}
+
+let desktopSidebarLayout: DesktopSidebarLayout = loadDesktopSidebarLayout();
+let desktopLayoutAnimTimer: number | null = null;
+let desktopBackendWidthRaf: number | null = null;
+let lastSyncedDesktopLayoutKey = "";
+
+function saveDesktopSidebarLayout(): void {
+  try {
+    localStorage.setItem(DESKTOP_SIDEBAR_LAYOUT_KEY, JSON.stringify(desktopSidebarLayout));
+  } catch {
+  }
+}
+
+function getEffectiveRailWidth(): number {
+  return desktopSidebarLayout.railVisible ? desktopSidebarLayout.railWidth : 0;
+}
+
+function getEffectiveListWidth(): number {
+  const raw = desktopSidebarLayout.listVisible ? desktopSidebarLayout.listWidth : 0;
+  if (raw <= 0) return 0;
+  const vw = window.innerWidth;
+  if (Number.isFinite(vw) && vw > 320) {
+    const rw = getEffectiveRailWidth();
+    const maxList = Math.max(0, Math.floor(vw - rw - 260));
+    return Math.min(raw, maxList);
+  }
+  return raw;
+}
+
+function getDesktopLeftPaneWidth(): number {
+  return getEffectiveRailWidth() + getEffectiveListWidth();
+}
+
+// GEN-21: range widened to OpenBot's interface-size span (67–200%).
+// The Rust clamp (storage.rs MIN/MAX_UI_ZOOM_PERCENT) moved with it;
+// the slider + these presets are the same plumbing, only wider.
+const UI_ZOOM_MIN = 67;
+const UI_ZOOM_MAX = 200;
+const UI_ZOOM_STEP = 5;
+const UI_ZOOM_PRESETS = [67, 80, 90, 100, 110, 125, 150, 175, 200] as const;
+
+function clampUiZoomPercent(v?: number | null): number {
+  const raw = Number(v);
+  if (!Number.isFinite(raw)) return 100;
+  return Math.max(UI_ZOOM_MIN, Math.min(UI_ZOOM_MAX, Math.round(raw)));
+}
+
+function syncAndroidDocumentZoom(zoomPercent: number): void {
+  if (snapshot?.platform !== "android") return;
+  const clamped = clampUiZoomPercent(zoomPercent);
+  document.documentElement.style.zoom = clamped === 100 ? "" : String(clamped / 100);
+}
+
+function scheduleDesktopLayoutSyncAfterZoom(): void {
+  if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+  lastSyncedDesktopLayoutKey = "";
+  requestAnimationFrame(() => {
+    syncDesktopLeftPaneWidthToBackend(true);
+  });
+  window.setTimeout(() => {
+    lastSyncedDesktopLayoutKey = "";
+    syncDesktopLeftPaneWidthToBackend(true);
+  }, 80);
+}
+
+async function applyFrontendUiZoom(zoomPercent: number, persist: boolean): Promise<void> {
+  const clamped = clampUiZoomPercent(zoomPercent);
+  syncAndroidDocumentZoom(clamped);
+  try {
+    const nextSnap = await invoke<ManagerSnapshot>("set_ui_zoom", {
+      zoomPercent: clamped,
+      persist,
+    });
+    if (persist) {
+      snapshot = nextSnap;
+      syncViewModeFromSnapshot(nextSnap);
+      if (modal.kind === "settings") {
+        modal.uiZoomPercent = clamped;
+      }
+      rerenderPreservingScroll();
+    }
+  } catch {
+  }
+  scheduleDesktopLayoutSyncAfterZoom();
+}
+
+function syncDesktopLeftPaneWidthToBackend(immediate = false): void {
+  if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+  const push = () => {
+    desktopBackendWidthRaf = null;
+    if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+    const stageEl = document.querySelector<HTMLElement>(".wx-stage");
+    const headerEl = document.querySelector<HTMLElement>(".wx-stage-header");
+    const rawWidth = stageEl
+      ? stageEl.getBoundingClientRect().left
+      : getDesktopLeftPaneWidth();
+    const rawTop = headerEl ? headerEl.getBoundingClientRect().bottom : 52;
+    const width = Number.isFinite(rawWidth) ? Math.max(0, rawWidth) : getDesktopLeftPaneWidth();
+    const topOffset = Number.isFinite(rawTop) && rawTop > 0 ? rawTop : 52;
+    const vw = Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
+    const vh = Number.isFinite(window.innerHeight) ? window.innerHeight : 0;
+    const key = `${width.toFixed(1)}|${topOffset.toFixed(1)}|${vw.toFixed(1)}|${vh.toFixed(1)}`;
+    if (lastSyncedDesktopLayoutKey === key) return;
+    lastSyncedDesktopLayoutKey = key;
+    void invoke<void>("set_desktop_left_pane_width", {
+      width,
+      topOffset,
+      viewportWidth: vw > 0 ? vw : undefined,
+      viewportHeight: vh > 0 ? vh : undefined,
+    }).catch(() => {});
+  };
+  if (immediate) {
+    if (desktopBackendWidthRaf !== null) {
+      cancelAnimationFrame(desktopBackendWidthRaf);
+      desktopBackendWidthRaf = null;
+    }
+    push();
+    return;
+  }
+  if (desktopBackendWidthRaf === null) {
+    desktopBackendWidthRaf = requestAnimationFrame(push);
+  }
+}
+
+function applyDesktopSidebarDom(animate = false): void {
+  const shell = document.querySelector<HTMLElement>(".desktop-shell.wx-desktop");
+  if (!shell) return;
+  if (desktopLayoutAnimTimer !== null) {
+    clearTimeout(desktopLayoutAnimTimer);
+    desktopLayoutAnimTimer = null;
+  }
+  if (animate) {
+    shell.classList.add("wx-layout-animating");
+    desktopLayoutAnimTimer = window.setTimeout(() => {
+      shell.classList.remove("wx-layout-animating");
+      desktopLayoutAnimTimer = null;
+    }, 180);
+  } else {
+    shell.classList.remove("wx-layout-animating");
+  }
+
+  const rw = getEffectiveRailWidth();
+  const lw = getEffectiveListWidth();
+  const isMac = snapshot?.platform === "macos";
+  const safePx = isMac ? 78 : 0;
+  const listSearchPl = desktopSidebarLayout.listVisible ? Math.max(10, safePx - rw) : 10;
+  const stageHeaderPl = desktopSidebarLayout.listVisible
+    ? 16
+    : Math.max(16, safePx - rw);
+
+  shell.style.setProperty("--wx-rail-w", `${rw}px`);
+  shell.style.setProperty("--wx-list-w", `${lw}px`);
+  shell.style.setProperty("--wx-list-search-pl", `${listSearchPl}px`);
+  shell.style.setProperty("--wx-stage-header-pl", `${stageHeaderPl}px`);
+
+  const rail = shell.querySelector<HTMLElement>(".wx-rail");
+  if (rail) {
+    rail.classList.toggle("is-collapsed", !desktopSidebarLayout.railVisible);
+    rail.classList.toggle("is-compact", rw > 0 && rw <= 58);
+    rail.classList.toggle("is-wide", rw >= 95);
+  }
+  const railResizer = shell.querySelector<HTMLElement>("#wx-rail-resizer");
+  if (railResizer) {
+    railResizer.style.display = desktopSidebarLayout.railVisible ? "" : "none";
+  }
+
+  const listCol = shell.querySelector<HTMLElement>(".wx-middle-col");
+  if (listCol) {
+    listCol.classList.toggle("is-collapsed", !desktopSidebarLayout.listVisible);
+    listCol.classList.toggle("is-narrow", lw > 0 && lw < 215);
+  }
+  const listResizer = shell.querySelector<HTMLElement>("#wx-list-resizer");
+  if (listResizer) {
+    listResizer.style.display = desktopSidebarLayout.listVisible ? "" : "none";
+  }
+
+  shell.querySelectorAll<HTMLElement>("[data-toggle-desktop-pane='rail']").forEach((btn) => {
+    btn.classList.toggle("active", desktopSidebarLayout.railVisible);
+  });
+  shell.querySelectorAll<HTMLElement>("[data-toggle-desktop-pane='list']").forEach((btn) => {
+    btn.classList.toggle("active", desktopSidebarLayout.listVisible);
+  });
+}
+
+function loadStringSetStorage(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStringSetStorage(key: string, values: Set<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...values]));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const CHAT_PLATFORM_FILTER_KEY = "maam_chat_platform_filter_v1";
+let chatPlatformFilter: string = (() => {
+  try {
+    return localStorage.getItem(CHAT_PLATFORM_FILTER_KEY) || "all";
+  } catch {
+    return "all";
+  }
+})();
+let lastChatFilterBarScrollLeft = 0;
+
+function setChatPlatformFilter(next: string): void {
+  chatPlatformFilter = next;
+  try {
+    localStorage.setItem(CHAT_PLATFORM_FILTER_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
+type DesktopTab = "chats" | "contacts" | "pools";
+let desktopTab: DesktopTab = "chats";
+let desktopSearchQuery = "";
+let desktopQuickMenuOpen = false;
+let desktopDrawerOpen = false;
+let groupTargetPopoverOpen = false;
+const desktopCollapsedGroups = new Set<string>(loadStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY));
+const desktopPinnedIds = new Set<string>(loadStringSetStorage(DESKTOP_PINNED_IDS_KEY));
+
+function canShowDesktopDrawer(): boolean {
+  return desktopDrawerOpen && window.innerWidth - getDesktopLeftPaneWidth() >= 620;
+}
+
+async function setDesktopDrawerOpen(open: boolean): Promise<void> {
+  desktopDrawerOpen = open;
+  try {
+    await invoke<void>("set_desktop_drawer_open", { open });
+  } catch {
+  }
+  rerenderPreservingScroll();
+}
+
+function saveCollapsedMobileGroups(): void {
+  saveStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY, mobileCollapsedGroups);
+}
+
+function resolveElementProviderId(el: HTMLElement | null, fallback: ProviderId): ProviderId {
+  const pid =
+    el?.dataset.providerId ||
+    el?.closest<HTMLElement>("[data-provider-id]")?.dataset.providerId;
+  return (pid as ProviderId) || fallback;
+}
+let lastGroupListScroll = 0;
+let shouldAnimateModal = false;
+let modalOverlayScrollTop = 0;
+let groupMemberPickerScrollTop = 0;
+let modalCardScrollTop = 0;
+
+function modalOverlayClass(): string {
+  return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
+}
+const groupDrafts: Record<string, string> = {};
+const groupTargets: Record<string, AccountKey[]> = {};
+const groupAutoChannels: Record<string, string[]> = {};
+let newTopicConfirmGroupId: string | null = null;
+type ChatScrollState = {
+  scrollTop: number;
+  atBottom: boolean;
+  // gen22: anchor = first (partially) visible message + its offset
+  // from the container's top edge at save time. Absolute scrollTop
+  // alone ratchets upward across re-renders: the synchronous restore
+  // runs before webfonts/images finish layout, the browser clamps the
+  // restored value against the temporarily shorter scrollHeight, the
+  // next save persists the clamped value, and the view creeps up on
+  // every snapshot update ("suka ke atas atas sendiri"). Restoring by
+  // anchor keeps the same message at the same viewport offset no
+  // matter how heights above it change.
+  anchorId?: string | null;
+  anchorOffset?: number;
+};
+const chatScrollStates: Record<string, ChatScrollState> = {};
+const forceChatScrollBottomKeys = new Set<string>();
+let groupSending = false;
+let lastRenderedUpdateStage: string | null = null;
+const copyingCookies = new Set<string>();
+let downloadToast: DownloadNoticeEvent | null = null;
+let downloadToastTimer: number | undefined;
+let lastDesktopNoticeText: string | null = null;
+let desktopNoticeTimer: number | undefined;
+let desktopNoticeHovering = false;
+let draggingAccountUuid: string | null = null;
+
+function clearDesktopNoticeTimer(): void {
+  if (desktopNoticeTimer !== undefined) {
+    window.clearTimeout(desktopNoticeTimer);
+    desktopNoticeTimer = undefined;
+  }
+}
+
+function dismissDesktopNoticeNow(): void {
+  clearDesktopNoticeTimer();
+  desktopNoticeHovering = false;
+  lastDesktopNoticeText = null;
+  if (snapshot?.notice) {
+    snapshot = { ...snapshot, notice: null };
+    rerenderPreservingScroll();
+  }
+  void invoke("dismiss_notice").catch(() => {});
+}
+
+function scheduleDesktopNoticeDismiss(text: string): void {
+  clearDesktopNoticeTimer();
+  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden/i.test(text);
+  const delayMs = isErr ? 5000 : 2800;
+  desktopNoticeTimer = window.setTimeout(() => {
+    desktopNoticeTimer = undefined;
+    if (desktopNoticeHovering) return;
+    if (snapshot?.notice?.trim() === text) {
+      dismissDesktopNoticeNow();
+    }
+  }, delayMs);
+}
+
+function syncDesktopNoticeAutoDismiss(state: ManagerSnapshot): void {
+  const cur = state.notice?.trim() || null;
+  if (!cur) {
+    clearDesktopNoticeTimer();
+    desktopNoticeHovering = false;
+    lastDesktopNoticeText = null;
+    return;
+  }
+  if (cur !== lastDesktopNoticeText) {
+    lastDesktopNoticeText = cur;
+    desktopNoticeHovering = false;
+    scheduleDesktopNoticeDismiss(cur);
+  }
+}
+
+function renderDesktopNoticeToast(state: ManagerSnapshot): string {
+  const rawText = state.notice?.trim();
+  if (!rawText) return "";
+  const text = tBackend(rawText);
+  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden/i.test(rawText);
+  return `
+    <div id="wx-top-toast" class="wx-top-toast ${isErr ? "is-error" : "is-info"}" role="status" aria-live="polite">
+      <span class="wx-top-toast-dot" aria-hidden="true"></span>
+      <span class="wx-top-toast-text" title="${escapeHtml(text)}">${escapeHtml(text)}</span>
+      <button id="dismiss-notice-btn" class="wx-top-toast-close" type="button" title="${tHtml("关闭提示")}" aria-label="${tHtml("关闭提示")}">×</button>
+    </div>
+  `;
+}
+
+function clearDownloadToastTimer(): void {
+  if (downloadToastTimer !== undefined) {
+    window.clearTimeout(downloadToastTimer);
+    downloadToastTimer = undefined;
+  }
+}
+
+function scheduleDownloadToastDismiss(): void {
+  clearDownloadToastTimer();
+  if (!downloadToast || downloadToast.status === "started") return;
+  downloadToastTimer = window.setTimeout(() => {
+    downloadToast = null;
+    rerenderPreservingScroll();
+  }, 12000);
+}
+
+const updateState: {
+  checking: boolean;
+  installing: boolean;
+  result: UpdateCheckResult | null;
+  progress: UpdateProgressEvent | null;
+  error: string | null;
+  outcomeStatus: string | null;
+  outcomeMessage: string | null;
+  lastCheckedAt: number;
+  lastFailedAt: number;
+} = {
+  checking: false,
+  installing: false,
+  result: null,
+  progress: null,
+  error: null,
+  outcomeStatus: null,
+  outcomeMessage: null,
+  lastCheckedAt: 0,
+  lastFailedAt: 0,
+};
+
+/* ================= GEN-25: in-app updater + quota history =================
+   Part A — Hive updates ship as APKs on Adam's Google Drive. A tiny
+   manifest (hive-update.json, see updater.rs HIVE_UPDATE_MANIFEST_URL)
+   carries the newest versionCode; the app polls it silently (6h
+   throttle) and offers the update as a banner on Saya + a manual
+   "Cek pembaruan" row in Saya → Lanjutan. Install reuses the native
+   downloadAndInstallApk machinery via the hive_install_update command.
+   Part B — every observed remaining-quota % is snapshotted once per
+   local day into hive.quota-history.v1; the Akun & Kuota trend chart
+   reads it, and the reset-reminder / quota-failover features will too. */
+
+/** MUST match --version-code in manual/step_res_slim.sh. */
+const HIVE_VERSION_CODE = 5046;
+
+/* ---- Part B: quota snapshots -------------------------------------------
+   Store shape: { [accountUuid]: { [day "YYYY-MM-DD"]: remainingPct } }.
+   Read API for surfaces and future features:
+     hiveQuotaHistory()        -> the whole store
+     hiveQuotaSeries(uuid, n)  -> [{day, pct|null}] oldest→newest, ends today
+     hivePoolSeries(n)         -> [{day, pct|null}] per-day mean across
+                                  accounts that have a record that day
+     hiveQuotaDaysWithData()   -> distinct days present (trend gate) */
+const HIVE_QUOTA_HISTORY_KEY = "hive.quota-history.v1";
+type HiveQuotaHistory = Record<string, Record<string, number>>;
+
+function hiveLocalDayKey(d = new Date()): string {
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${dd}`;
+}
+
+function hiveLoadQuotaHistory(): HiveQuotaHistory {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HIVE_QUOTA_HISTORY_KEY) || "{}");
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as HiveQuotaHistory;
+    }
+  } catch {
+    // corrupted store -> start fresh rather than break rendering
+  }
+  return {};
+}
+
+function hiveQuotaHistory(): HiveQuotaHistory {
+  return hiveLoadQuotaHistory();
+}
+
+function hiveDayKeysBack(days: number): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    out.push(hiveLocalDayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+  }
+  return out;
+}
+
+function hiveQuotaSeries(
+  uuid: string,
+  days = 7,
+): { day: string; pct: number | null }[] {
+  const rec = hiveQuotaHistory()[uuid] ?? {};
+  return hiveDayKeysBack(days).map((day) => ({
+    day,
+    pct: typeof rec[day] === "number" ? rec[day] : null,
+  }));
+}
+
+function hivePoolSeries(days = 7): { day: string; pct: number | null }[] {
+  const store = hiveQuotaHistory();
+  return hiveDayKeysBack(days).map((day) => {
+    let sum = 0;
+    let n = 0;
+    for (const rec of Object.values(store)) {
+      const v = rec?.[day];
+      if (typeof v === "number") {
+        sum += v;
+        n++;
+      }
+    }
+    return { day, pct: n ? Math.round(sum / n) : null };
+  });
+}
+
+function hiveQuotaDaysWithData(): number {
+  const days = new Set<string>();
+  for (const rec of Object.values(hiveQuotaHistory())) {
+    for (const day of Object.keys(rec ?? {})) days.add(day);
+  }
+  return days.size;
+}
+
+/** Write path — called from render() with the freshest snapshot. The
+ *  last value seen each day wins; persists only on change; prunes
+ *  records older than ~90 days. Never throws into the render path. */
+function hiveRecordQuotaSnapshots(state: ManagerSnapshot): void {
+  try {
+    const today = hiveLocalDayKey();
+    const store = hiveLoadQuotaHistory();
+    let dirty = false;
+    for (const acc of state.accounts) {
+      const pct = hivePctFromAccount(acc);
+      if (pct === null) continue;
+      const rec = (store[acc.uuid] ??= {});
+      if (rec[today] !== pct) {
+        rec[today] = pct;
+        dirty = true;
+      }
+    }
+    const cutoffDate = new Date();
+    cutoffDate.setDate(cutoffDate.getDate() - 90);
+    const cutoff = hiveLocalDayKey(cutoffDate);
+    for (const [uuid, rec] of Object.entries(store)) {
+      for (const day of Object.keys(rec)) {
+        if (day < cutoff) {
+          delete rec[day];
+          dirty = true;
+        }
+      }
+      if (Object.keys(rec).length === 0) {
+        delete store[uuid];
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      localStorage.setItem(HIVE_QUOTA_HISTORY_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // quota history is best-effort; it must never break rendering
+  }
+}
+
+/* ---- Part A: Hive in-app updater -------------------------------------- */
+const HIVE_UPDATE_STORE_KEY = "hive.update.v1"; // {lastCheckAt, dismissedCode}
+const HIVE_UPDATE_THROTTLE_MS = 6 * 60 * 60 * 1000;
+type HiveUpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "uptodate"
+  | "downloading"
+  | "launched"
+  | "error";
+const hiveUpdate: {
+  status: HiveUpdateStatus;
+  manifest: HiveUpdateManifest | null;
+  progress: UpdateProgressEvent | null;
+  hint: "permission" | null;
+  manual: boolean;
+} = { status: "idle", manifest: null, progress: null, hint: null, manual: false };
+
+function hiveUpdateStore(): { lastCheckAt: number; dismissedCode: number } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HIVE_UPDATE_STORE_KEY) || "{}");
+    return {
+      lastCheckAt: Number(raw?.lastCheckAt) || 0,
+      dismissedCode: Number(raw?.dismissedCode) || 0,
+    };
+  } catch {
+    return { lastCheckAt: 0, dismissedCode: 0 };
+  }
+}
+
+function hiveUpdateStoreSave(patch: Partial<{ lastCheckAt: number; dismissedCode: number }>): void {
+  try {
+    localStorage.setItem(
+      HIVE_UPDATE_STORE_KEY,
+      JSON.stringify({ ...hiveUpdateStore(), ...patch }),
+    );
+  } catch {
+    // best-effort persistence
+  }
+}
+
+async function hiveCheckUpdate(manual: boolean): Promise<void> {
+  if (hiveUpdate.status === "checking" || hiveUpdate.status === "downloading") return;
+  hiveUpdate.status = "checking";
+  hiveUpdate.manual = manual;
+  if (manual) rerenderPreservingScroll();
+  try {
+    const manifest = await invoke<HiveUpdateManifest | null>("hive_check_update");
+    hiveUpdateStoreSave({ lastCheckAt: Date.now() });
+    if (
+      manifest &&
+      typeof manifest.versionCode === "number" &&
+      manifest.versionCode > HIVE_VERSION_CODE &&
+      manifest.apkUrl
+    ) {
+      hiveUpdate.manifest = manifest;
+      hiveUpdate.hint = null;
+      hiveUpdate.status = "available";
+    } else {
+      hiveUpdate.manifest = null;
+      hiveUpdate.status = "uptodate";
+    }
+  } catch {
+    // Network/Drive failure: a silent no-op for auto checks; the
+    // manual row surfaces it as "check failed, tap to retry".
+    hiveUpdate.status = "error";
+  }
+  rerenderPreservingScroll();
+}
+
+function hiveMaybeAutoCheckUpdate(): void {
+  if (Date.now() - hiveUpdateStore().lastCheckAt < HIVE_UPDATE_THROTTLE_MS) return;
+  void hiveCheckUpdate(false);
+}
+
+function hiveUpdateBannerVisible(): boolean {
+  if (!hiveUpdate.manifest) return false;
+  if (
+    hiveUpdate.status === "downloading" ||
+    hiveUpdate.status === "launched" ||
+    hiveUpdate.status === "error"
+  ) {
+    return true;
+  }
+  if (hiveUpdate.status !== "available") return false;
+  return hiveUpdateStore().dismissedCode < hiveUpdate.manifest.versionCode;
+}
+
+async function hiveInstallUpdate(): Promise<void> {
+  const m = hiveUpdate.manifest;
+  if (!m || hiveUpdate.status === "downloading") return;
+  hiveUpdate.status = "downloading";
+  hiveUpdate.progress = null;
+  hiveUpdate.hint = null;
+  rerenderPreservingScroll();
+  try {
+    const outcome = await invoke<InstallUpdateOutcome>("hive_install_update", {
+      apkUrl: m.apkUrl,
+      versionName: m.versionName,
+    });
+    if (outcome.status === "installer_launched") {
+      hiveUpdate.status = "launched";
+    } else if (outcome.status === "needs_permission") {
+      hiveUpdate.status = "available";
+      hiveUpdate.hint = "permission";
+    } else {
+      hiveUpdate.status = "available";
+    }
+  } catch {
+    hiveUpdate.status = "error";
+  }
+  rerenderPreservingScroll();
+}
+
+function renderHiveUpdateBanner(): string {
+  if (!hiveUpdateBannerVisible() || !hiveUpdate.manifest) return "";
+  const m = hiveUpdate.manifest;
+  const st = hiveUpdate.status;
+  let body = "";
+  if (st === "downloading") {
+    const pct = hiveUpdate.progress?.percent ?? null;
+    body = `
+      <div class="hive-upd-note">${tHtml("正在下载...")}</div>
+      <div class="hive-upd-progress">
+        <div class="hive-upd-track"><div id="hive-update-bar" class="hive-upd-fill ${pct === null ? "indeterminate" : ""}" ${pct !== null ? `style="width:${Math.max(0, Math.min(100, pct))}%"` : ""}></div></div>
+        <span id="hive-update-pct" class="hive-upd-pct">${pct !== null ? `${pct}%` : ""}</span>
+      </div>`;
+  } else if (st === "launched") {
+    body = `<div class="hive-upd-note">${tHtml("安装器已打开，请按提示完成安装")}</div>`;
+  } else if (st === "error") {
+    body = `
+      <div class="hive-upd-note hive-upd-err">${tHtml("下载失败，请检查网络后重试")}</div>
+      <button id="hive-update-install-btn" class="btn primary hive-upd-btn" type="button">${tHtml("现在更新")}</button>`;
+  } else {
+    body = `
+      ${hiveUpdate.hint === "permission" ? `<div class="hive-upd-note hive-upd-err">${tHtml("请先在设置中允许安装应用，再点一次更新")}</div>` : m.notes ? `<div class="hive-upd-notes">${escapeHtml(m.notes)}</div>` : ""}
+      <button id="hive-update-install-btn" class="btn primary hive-upd-btn" type="button">${tHtml("现在更新")}</button>`;
+  }
+  return `
+    <section class="hive-upd-banner" data-hive-update-banner>
+      <span class="hive-upd-bee" aria-hidden="true">${renderHexAvatarHtml({ pct: null, status: null, size: "md", blobSeed: "hive-brand", blobColor: "#F5A623", face: "happy" })}</span>
+      <div class="hive-upd-main">
+        <div class="hive-upd-title">${tHtml("发现 Hive 新版本")} · ${escapeHtml(m.versionName)}</div>
+        ${body}
+      </div>
+      ${st === "available" ? `<button id="hive-update-dismiss-btn" class="hive-upd-dismiss" type="button" aria-label="${tHtml("关闭")}">✕</button>` : ""}
+    </section>`;
+}
+
+/** Sub-line for the manual "Cek pembaruan" row (Saya → Lanjutan). */
+function hiveUpdateRowSub(): string {
+  switch (hiveUpdate.status) {
+    case "checking":
+      return t("正在检查更新...");
+    case "available":
+      return hiveUpdate.manifest
+        ? `${t("发现 Hive 新版本")} · ${hiveUpdate.manifest.versionName}`
+        : t("新版本通过 Drive 发布，点按检查");
+    case "uptodate":
+      return hiveUpdate.manual ? t("已是最新版本") : t("新版本通过 Drive 发布，点按检查");
+    case "error":
+      return hiveUpdate.manual ? t("检查失败，点按重试") : t("新版本通过 Drive 发布，点按检查");
+    case "downloading":
+      return t("正在下载...");
+    case "launched":
+      return t("安装器已打开，请按提示完成安装");
+    default:
+      return t("新版本通过 Drive 发布，点按检查");
+  }
+}
+
+const scrollOffsets: Record<string, number> = {};
+
+function toggleDesktopPin(itemId: string): void {
+  if (desktopPinnedIds.has(itemId)) {
+    desktopPinnedIds.delete(itemId);
+  } else {
+    desktopPinnedIds.add(itemId);
+  }
+  saveStringSetStorage(DESKTOP_PINNED_IDS_KEY, desktopPinnedIds);
+}
+
+function toggleDesktopCollapsedGroup(groupKey: string): void {
+  if (desktopCollapsedGroups.has(groupKey)) {
+    desktopCollapsedGroups.delete(groupKey);
+  } else {
+    desktopCollapsedGroups.add(groupKey);
+  }
+  saveStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY, desktopCollapsedGroups);
+}
+
+type AccountPresenceState = "online" | "low" | "limited" | "offline" | "unknown";
+
+function resolveAccountPresence(
+  state: ManagerSnapshot,
+  acc: AccountRecord
+): {
+  state: AccountPresenceState;
+  label: string;
+  resetText: string;
+} {
+  const pageError = findAccountPageError(state, acc);
+  if (acc.authState === "logged_out" || Boolean(pageError)) {
+    return {
+      state: "offline",
+      label: pageError ? t("异常") : t("需重登"),
+      resetText: "",
+    };
+  }
+  const quotaState = resolveQuotaState(acc);
+  const resetText = formatShortResetText(acc.quotaDetail?.planSubtext ?? null);
+  if (quotaState.status === "critical") {
+    return {
+      state: "limited",
+      label: quotaState.label || t("已限额"),
+      resetText,
+    };
+  }
+  if (quotaState.status === "low") {
+    return {
+      state: "low",
+      label: quotaState.label || t("偏低"),
+      resetText,
+    };
+  }
+  if (acc.authState === "authenticated") {
+    return {
+      state: "online",
+      label: t("在线可聊"),
+      resetText,
+    };
+  }
+  return {
+    state: "unknown",
+    label: t("待检测"),
+    resetText,
+  };
+}
+
+function renderPresencePip(presence: { state: AccountPresenceState; label: string; resetText: string }): string {
+  const title = presence.resetText
+    ? `${presence.label} · ${presence.resetText}`
+    : presence.label;
+  if (presence.state === "limited") {
+    return `<span class="wx-presence-dot limited" title="${escapeHtml(title)}">${tHtml("限")}</span>`;
+  }
+  if (presence.state === "offline") {
+    return `<span class="wx-presence-dot offline" title="${escapeHtml(title)}">!</span>`;
+  }
+  if (presence.state === "low") {
+    return `<span class="wx-presence-dot low" title="${escapeHtml(title)}"></span>`;
+  }
+  if (presence.state === "online") {
+    return `<span class="wx-presence-dot online" title="${escapeHtml(title)}"></span>`;
+  }
+  return `<span class="wx-presence-dot unknown" title="${escapeHtml(title)}"></span>`;
+}
+
+type SidebarQuotaTone = "normal" | "extra" | "low" | "limited";
+
+interface SidebarQuotaSummary {
+  tone: SidebarQuotaTone;
+  barPct: number | null;
+  wideText: string;
+  narrowText: string;
+  resetText: string;
+  title: string;
+}
+
+function formatCompactSidebarReset(raw: string | null): string {
+  const short = formatShortResetText(raw);
+  if (!short) return "";
+  const o = short.replace(/^约\s*/, "").trim();
+  if (!o || !/(重置|有效|后|天|小时|分|秒|reset|expire|valid|\d)/i.test(o)) {
+    return "";
+  }
+  // Hive (E6): ringkas ke "Reset: {tanggal}" bila ada kata reset + tanggal
+  // (EN: "Reset: 8 Dec"; ZH mempertahankan format 月/日).
+  if (/(重置|reset|diatur ulang)/i.test(o)) {
+    const m = o.match(
+      /(\d{1,2})月(\d{1,2})日|(\d{1,2})\s*(Jan|Feb|Mar|Apr|Mei|May|Jun|Jul|Agu|Aug|Sep|Okt|Oct|Nov|Des|Dec)[a-z]*/i
+    );
+    if (m) {
+      return t("重置: {0}", m[1] ? `${m[1]}月${m[2]}日` : m[0].replace(/\s+/g, " "));
+    }
+  }
+  return o;
+}
+
+function buildSidebarQuotaSummary(
+  acc: AccountRecord,
+  presence: { state: AccountPresenceState; label: string; resetText: string },
+  quotaState: { status: QuotaStatus; label: string; extraDepleted: boolean }
+): SidebarQuotaSummary | null {
+  if (presence.state === "offline") return null;
+  const d = acc.quotaDetail;
+  const hasAnyQuota = Boolean(
+    d || (acc.quotaText && acc.quotaText.trim()) || typeof acc.quotaPercent === "number"
+  );
+  if (!hasAnyQuota) return null;
+
+  const tone: SidebarQuotaTone =
+    presence.state === "limited"
+      ? "limited"
+      : quotaState.status === "extra"
+        ? "extra"
+        : quotaState.status === "low" || presence.state === "low"
+          ? "low"
+          : "normal";
+
+  const resetText = formatCompactSidebarReset(d?.planSubtext ?? null);
+
+  if (tone === "limited") {
+    const limitedLabel =
+      quotaState.label && quotaState.label !== t("用尽") ? quotaState.label : t("已限额");
+    return {
+      tone: "limited",
+      barPct: 100,
+      wideText: limitedLabel,
+      narrowText: t("已限额"),
+      resetText,
+      title: [acc.quotaText ? tBackend(acc.quotaText) : limitedLabel, d?.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
+    };
+  }
+
+  if (d) {
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    if (extraIsCap) {
+      // Hive (E2): angka periode (5h/harian/mingguan/bulanan) = SISA.
+      const primaryPct =
+        typeof d.planUsedPercent === "number"
+          ? Math.max(0, Math.min(100, 100 - d.planUsedPercent))
+          : null;
+      const secondaryPct =
+        typeof d.extraUsedPercent === "number"
+          ? Math.max(0, Math.min(100, 100 - d.extraUsedPercent))
+          : null;
+      const primaryKey = /5小时|5h/i.test(d.planLabel) ? "5h {0}%" : "日 {0}%";
+      const secondaryKey = /周|weekly/i.test(d.extraLabel || "") ? "周 {0}%" : "月 {0}%";
+      const parts: string[] = [];
+      if (primaryPct !== null) parts.push(t(primaryKey, primaryPct));
+      if (secondaryPct !== null) parts.push(t(secondaryKey, secondaryPct));
+      const fallback = tBackend(splitQuotaValue(d.planValue).main || acc.quotaText || "");
+      const wideText = parts.length > 0 ? parts.join(" · ") : fallback;
+      const narrowText = primaryPct !== null ? t(primaryKey, primaryPct) : fallback;
+      return {
+        tone,
+        barPct: primaryPct,
+        wideText,
+        narrowText,
+        resetText,
+        title: [acc.quotaText ? tBackend(acc.quotaText) : wideText, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
+      };
+    }
+
+    if (quotaState.status === "extra") {
+      const shortExtra = formatShortExtraText(d, quotaState.extraDepleted) || t("用额外");
+      // Hive (E4): bar + angka cabang extra = SISA extra.
+      const extraUsedPct =
+        typeof d.extraUsedPercent === "number"
+          ? Math.max(0, Math.min(100, d.extraUsedPercent))
+          : null;
+      const extraRemPct = extraUsedPct !== null ? 100 - extraUsedPct : null;
+      return {
+        tone: "extra",
+        barPct: extraRemPct ?? 100,
+        wideText: shortExtra,
+        narrowText: extraRemPct !== null ? t("额外 {0}%", extraRemPct) : t("用额外"),
+        resetText: formatCompactSidebarReset(d.extraSubtext ?? d.planSubtext ?? null),
+        title:
+          [
+            d.extraLabel ? tBackend(d.extraLabel) : "",
+            d.extraValue ? tBackend(d.extraValue) : "",
+            d.extraSubtext ? tBackend(d.extraSubtext) : "",
+          ].filter(Boolean).join(" · ") || shortExtra,
+      };
+    }
+
+    if (typeof d.planUsedPercent === "number") {
+      // Hive (E3): cabang utama = SISA ("{0}% quota left").
+      const remPct = Math.max(0, Math.min(100, 100 - d.planUsedPercent));
+      const hasUsableExtra =
+        Boolean(d.extraLabel || d.extraValue || d.extraUsedPercent !== null) &&
+        !quotaState.extraDepleted;
+      const baseText = t("剩余额度 {0}%", remPct);
+      const wideText = hasUsableExtra ? `${baseText} · ${t("+额外")}` : baseText;
+      return {
+        tone,
+        barPct: remPct,
+        wideText,
+        narrowText: `${remPct}%`,
+        resetText,
+        title: [acc.quotaText ? tBackend(acc.quotaText) : wideText, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
+      };
+    }
+
+    const parsedMain = tBackend(splitQuotaValue(d.planValue).main || acc.quotaText || "");
+    const pct =
+      typeof acc.quotaPercent === "number"
+        ? Math.max(0, Math.min(100, acc.quotaPercent))
+        : null;
+    return {
+      tone,
+      barPct: pct,
+      wideText: parsedMain,
+      narrowText: parsedMain,
+      resetText,
+      title: [acc.quotaText ? tBackend(acc.quotaText) : parsedMain, d.planSubtext ? tBackend(d.planSubtext) : ""].filter(Boolean).join(" · "),
+    };
+  }
+
+  // Hive (E5): quotaPercent memang SISA — jangan dibalik ke terpakai.
+  const remPct =
+    typeof acc.quotaPercent === "number"
+      ? Math.max(0, Math.min(100, acc.quotaPercent))
+      : null;
+  const text =
+    (acc.quotaText ? tBackend(acc.quotaText.trim()) : "") || (remPct !== null ? t("剩余额度 {0}%", remPct) : "");
+  if (!text) return null;
+  return {
+    tone,
+    barPct: remPct,
+    wideText: text,
+    narrowText: remPct !== null ? `${remPct}%` : text,
+    resetText: "",
+    title: text,
+  };
+}
+
+
+/* ===== Hive gen-3 (AI Studio design) helpers: hexagon avatars with a
+   quota ring + segmented quota meters. Status colors: healthy amber,
+   low copper, used_up crimson (threshold: low <= 25% remaining). ===== */
+type HiveQuotaStatus = "healthy" | "low" | "used_up";
+
+function hivePctFromAccount(acc: AccountRecord): number | null {
+  const d = acc.quotaDetail;
+  if (d && typeof d.planUsedPercent === "number") {
+    return Math.max(0, Math.min(100, 100 - d.planUsedPercent));
+  }
+  if (typeof acc.quotaPercent === "number") {
+    return Math.max(0, Math.min(100, acc.quotaPercent));
+  }
+  return null;
+}
+
+function hiveStatusFromAccount(
+  acc: AccountRecord,
+  quotaStatus: QuotaStatus
+): HiveQuotaStatus | null {
+  if (quotaStatus === "critical") return "used_up";
+  if (quotaStatus === "low") return "low";
+  const pct = hivePctFromAccount(acc);
+  if (pct === null) return null;
+  if (pct <= 0) return "used_up";
+  if (pct <= 25) return "low";
+  return "healthy";
+}
+
+function hiveRemainingPct(
+  acc: AccountRecord,
+  presence: { state: AccountPresenceState },
+  quotaState: { status: QuotaStatus }
+): number | null {
+  if (presence.state === "offline") return null;
+  if (presence.state === "limited" || quotaState.status === "critical") return 0;
+  return hivePctFromAccount(acc);
+}
+
+function hiveQuotaStatus(
+  acc: AccountRecord,
+  presence: { state: AccountPresenceState },
+  quotaState: { status: QuotaStatus }
+): HiveQuotaStatus | null {
+  if (presence.state === "offline") return null;
+  if (presence.state === "limited") return "used_up";
+  if (presence.state === "low") return "low";
+  return hiveStatusFromAccount(acc, quotaState.status);
+}
+
+// GEN-23 (audit S1): hiveSegmentedBarHtml is removed — its last
+// caller was the pool card's average bar, which duplicated the
+// per-account colour strip. The .hive-segbar CSS stays for the
+// hex-avatar quota ring segments that still use the classes.
+
+function hiveProviderGlyph(providerId: string, dimmed: boolean): string {
+  const tints: Record<string, string> = {
+    muse: "#E89B54",
+    chatgpt: "#76B89A",
+    cue: "#9A8DF2",
+    xiaodou: "#6F9CEB",
+    dot: "#5DB5B5",
+    hark: "#F7B84B",
+  };
+  const c = dimmed ? "#7E7B75" : (tints[providerId] ?? "#9B9992");
+  switch (providerId) {
+    case "muse":
+      return `<g stroke="${c}" stroke-width="1.8" stroke-linecap="round"><line x1="24" y1="14.5" x2="24" y2="33.5"/><line x1="14.5" y1="24" x2="33.5" y2="24"/><line x1="17.3" y1="17.3" x2="30.7" y2="30.7"/><line x1="30.7" y1="17.3" x2="17.3" y2="30.7"/><circle cx="24" cy="24" r="2.2" fill="#16161B" stroke="${c}" stroke-width="1.5"/></g>`;
+    case "chatgpt":
+      return `<g fill="none" stroke="${c}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M24 15.2l6.2 3.6v7.2L24 29.6l-6.2-3.6v-7.2L24 15.2z"/><path d="M24 15.2v5.4M30.2 18.8l-4.6 2.7M30.2 26l-4.6-2.7M24 29.6v-5.4M17.8 26l4.6-2.7M17.8 18.8l4.6 2.7"/></g>`;
+    case "cue":
+      return `<path d="M24 14.2c1.2 5.4 4.4 8.6 9.8 9.8-5.4 1.2-8.6 4.4-9.8 9.8-1.2-5.4-4.4-8.6-9.8-9.8 5.4-1.2 8.6-4.4 9.8-9.8z" fill="none" stroke="${c}" stroke-width="1.75" stroke-linejoin="round"/>`;
+    case "xiaodou":
+      return `<g fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 26.5c2.2-5.8 6.4-9.5 12.2-10.2-1.4 3.4-1.2 6.8 1.3 9.4-3.6 3.5-8.6 4.1-13.5.8z"/><path d="M21 24.5l4.2-3.5"/><circle cx="26.3" cy="21" r="1" fill="${c}" stroke="none"/></g>`;
+    case "dot":
+      return `<g fill="none" stroke="${c}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M24 14.5v19"/><path d="M16.5 18.5l7.5 5.5 7.5-5.5"/><path d="M16.5 29.5l7.5-5.5 7.5 5.5"/><path d="M16.5 18.5v11M31.5 18.5v11"/></g>`;
+    default:
+      return "";
+  }
+}
+
+// GEN-21: procedural plush-blob avatars — Hive's take on OpenBot's
+// "bloub" agent faces, generated deterministically from the account
+// uuid and painted in the account's identity colour (gen-14
+// resolver: persona colour when captured, hash colour otherwise).
+// GEN-24 (HDL 1.2 K4): the blob renderer is retired — the bee
+// family below (hiveBeeSvg / hiveBeeFaceInner) is the one avatar
+// character now. The hash + shade helpers stay: the bees use them.
+// Foto Akun entries still win — the paint pass
+// (hiveAvatarPaintHexFace / hiveAvatarPaintBox) covers the face
+// whenever a photo or colour preset exists.
+function hiveBlobHash(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
+function hiveShadeColor(hex: string, amt: number): string {
+  const m = hiveNormalizeHexColor(hex) ?? "#8b887f";
+  const ch = (i: number) => parseInt(m.slice(i, i + 2), 16);
+  const mix = (v: number) =>
+    Math.round(amt >= 0 ? v + (255 - v) * amt : v * (1 + amt));
+  const to2 = (v: number) => v.toString(16).padStart(2, "0");
+  return "#" + to2(mix(ch(1))) + to2(mix(ch(3))) + to2(mix(ch(5)));
+}
+
+/* ---------- GEN-24 (HDL 1.2, K4 — Para Lebah) ----------
+   The plush blob grows up into Hive's bee family. One anatomy, four
+   faces, and the face is STATUS, never decoration: happy = connected
+   & healthy, sleepy = quota exhausted / session down, waiting = a
+   decision is pending on Adam, neutral = the calm default for dense
+   surfaces (lists, chat). Ink is the HDL 1.2 brown-black #2A1D05.
+   Two render forms:
+   - hiveBeeFaceInner(): face-only glyphs drawn on the identity-filled
+     hex cell (list/chat form — the hex IS the body).
+   - hiveBeeSvg(): the full standalone bee (body, belly, antennae)
+     for brand surfaces: empty states, onboarding, the Saya profile.
+   Motion (bob/blink) is CSS-only in the GEN-24 hive.css block —
+   transform/opacity, paused off-screen and under reduced-motion. */
+type HiveBeeFace = "neutral" | "happy" | "sleepy" | "waiting";
+
+const HIVE_BEE_INK = "#2A1D05";
+
+function hiveBeeFaceInner(face: HiveBeeFace, mini: boolean): string {
+  const ink = HIVE_BEE_INK;
+  const blush = `<ellipse cx="13.4" cy="28.6" rx="2.8" ry="1.7" fill="#ff8fa3" opacity="0.45"/><ellipse cx="34.6" cy="28.6" rx="2.8" ry="1.7" fill="#ff8fa3" opacity="0.45"/>`;
+  if (face === "happy") {
+    return `<g class="bee-eyes"><path d="M15.9 24.2 Q18.5 21.2 21.1 24.2" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round"/><path d="M26.9 24.2 Q29.5 21.2 32.1 24.2" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round"/></g><path d="M20.4 28.2 Q24 31.8 27.6 28.2" fill="none" stroke="${ink}" stroke-width="1.8" stroke-linecap="round"/>${blush}`;
+  }
+  if (face === "sleepy") {
+    return `<g class="bee-eyes"><path d="M15.9 23.0 Q18.5 25.6 21.1 23.0" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round"/><path d="M26.9 23.0 Q29.5 25.6 32.1 23.0" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round"/></g><path d="M22.4 29.8 H25.6" stroke="${ink}" stroke-width="1.7" stroke-linecap="round"/>${mini ? "" : `<text class="bee-z" x="34.5" y="13.5">z</text>`}${blush}`;
+  }
+  if (face === "waiting") {
+    return `<g class="bee-eyes"><circle cx="18.5" cy="21.4" r="2.0" fill="${ink}"/><circle cx="29.5" cy="21.4" r="2.0" fill="${ink}"/></g><circle cx="24" cy="30.0" r="1.8" fill="none" stroke="${ink}" stroke-width="1.6"/>${blush}`;
+  }
+  return `<g class="bee-eyes"><circle cx="18.5" cy="23.4" r="2.05" fill="${ink}"/><circle cx="29.5" cy="23.4" r="2.05" fill="${ink}"/></g><path d="M21.2 28.6 Q24 30.9 26.8 28.6" fill="none" stroke="${ink}" stroke-width="1.7" stroke-linecap="round"/>${blush}`;
+}
+
+function hiveBeeSvg(
+  seed: string,
+  colorHex: string,
+  face: HiveBeeFace,
+  opts?: { antennae?: boolean; anim?: boolean }
+): string {
+  const h = hiveBlobHash(seed || "bee");
+  const base = hiveNormalizeHexColor(colorHex) ?? "#F5A623";
+  const light = hiveShadeColor(base, 0.34);
+  const dark = hiveShadeColor(base, -0.18);
+  const gid = "hbee" + (h % 1299709).toString(36);
+  const antennae =
+    opts?.antennae === false
+      ? ""
+      : `<path d="M19.5 8.6 Q16.5 2.6 12.6 3.4" fill="none" stroke="${HIVE_BEE_INK}" stroke-width="1.7" stroke-linecap="round"/><path d="M28.5 8.6 Q31.5 2.6 35.4 3.4" fill="none" stroke="${HIVE_BEE_INK}" stroke-width="1.7" stroke-linecap="round"/><circle cx="12.2" cy="3.6" r="2.0" fill="#F5A623"/><circle cx="35.8" cy="3.6" r="2.0" fill="#F5A623"/>`;
+  return `<svg viewBox="0 0 48 48" class="hive-bee-svg bee-face-${face}${opts?.anim ? " hive-motion" : ""}" aria-hidden="true"><defs><radialGradient id="${gid}" cx="35%" cy="26%" r="85%"><stop offset="0%" stop-color="${light}"/><stop offset="55%" stop-color="${base}"/><stop offset="100%" stop-color="${dark}"/></radialGradient></defs>${antennae}<path d="M24 6.5 C34 6.5 41 14.2 41 24.5 C41 34.8 34 42 24 42 C14 42 7 34.8 7 24.5 C7 14.2 14 6.5 24 6.5 Z" fill="url(#${gid})"/><ellipse cx="24" cy="33.5" rx="9.5" ry="6.2" fill="${light}" opacity="0.5"/><ellipse cx="17.5" cy="13.5" rx="5.2" ry="3.4" fill="#fff" opacity="0.20" transform="rotate(-18 17.5 13.5)"/>${hiveBeeFaceInner(face, false)}</svg>`;
+}
+
+/* The one brand bee (Lebah Merek) — honey amber, for Hive itself:
+   empty states, onboarding, the Saya profile card. */
+function hiveBrandBeeHtml(face: HiveBeeFace = "happy", cls = ""): string {
+  return `<span class="hive-brand-bee ${cls}" aria-hidden="true">${hiveBeeSvg("hive-brand", "#F5A623", face, { anim: true })}</span>`;
+}
+
+const HIVE_HEX_OUTER = "M24 2.5 L42.6 13.25 L42.6 34.75 L24 45.5 L5.4 34.75 L5.4 13.25 Z";
+const HIVE_HEX_CELL = "M24 5.2 L40.2 14.6 L40.2 33.4 L24 42.8 L7.8 33.4 L7.8 14.6 Z";
+
+function renderHexAvatarHtml(opts: {
+  pct: number | null;
+  status: HiveQuotaStatus | null;
+  imgUrl?: string | null;
+  providerId?: string;
+  initial?: string;
+  size?: "sm" | "md" | "lg";
+  // GEN-21: when set (and no photo), the face is the procedural
+  // plush blob for this seed instead of the provider glyph/initial.
+  blobSeed?: string;
+  blobColor?: string;
+  // GEN-24 (HDL 1.2 K4): explicit bee face for this avatar. Default
+  // derivation: used_up → sleepy, everything else → neutral. Callers
+  // that know more (a pending decision) pass "waiting".
+  face?: HiveBeeFace;
+}): string {
+  const size = opts.size ?? "md";
+  const pct = opts.pct;
+  const status = opts.status;
+  let ring = "";
+  if (pct !== null && status !== null) {
+    if (status === "used_up" && pct <= 0) {
+      ring = `<path class="hive-hex-dash" d="${HIVE_HEX_OUTER}"/>`;
+    } else {
+      const ringColor =
+        status === "low" ? "#E86F3A" : status === "used_up" ? "#E05252" : "#F5A623";
+      const off = (129 * (1 - Math.max(0, Math.min(100, pct)) / 100)).toFixed(1);
+      ring = `<path class="hive-hex-track" d="${HIVE_HEX_OUTER}"/><path d="${HIVE_HEX_OUTER}" fill="none" stroke="${ringColor}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="129" stroke-dashoffset="${off}"/>`;
+    }
+  }
+  const glyph = opts.providerId
+    ? hiveProviderGlyph(opts.providerId, status === "used_up")
+    : "";
+  // GEN-24 (HDL 1.2 K4): the blob becomes a bee — the hex cell itself
+  // is painted in the account's identity colour and carries the bee
+  // face (ink #2A1D05). Foto Akun photos still win over the bee.
+  const beeFace: HiveBeeFace | null =
+    !opts.imgUrl && opts.blobSeed
+      ? (opts.face ?? (status === "used_up" ? "sleepy" : "neutral"))
+      : null;
+  const beeColor = beeFace
+    ? (opts.blobColor ?? hiveIdentityColor(opts.blobSeed ?? ""))
+    : null;
+  const face = opts.imgUrl
+    ? `<img src="${escapeHtml(opts.imgUrl)}" alt="" draggable="false" />`
+    : beeFace
+      ? `<svg viewBox="0 0 48 48" class="hive-bee-svg hive-bee-hexface" aria-hidden="true">${hiveBeeFaceInner(beeFace, size !== "lg")}</svg>`
+      : glyph
+        ? `<svg viewBox="0 0 48 48" class="hive-hex-glyph" aria-hidden="true">${glyph}</svg>`
+        : `<span class="hive-hex-initial">${escapeHtml(opts.initial ?? "")}</span>`;
+  return `<span class="hive-hex sz-${size}${status ? ` st-${status}` : ""}"><svg class="hive-hex-ring" viewBox="0 0 48 48" aria-hidden="true"><path class="hive-hex-cell" d="${HIVE_HEX_CELL}"${beeColor ? ` style="fill:${beeColor}"` : ""}/>${ring}</svg><span class="hive-hex-face">${face}</span></span>`;
+}
+
+function renderHiveBrandMarkSvg(): string {
+  return `<svg class="hive-brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M14 2L24.4 8V20L14 26L3.6 20V8L14 2Z" stroke="#F5A623" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 7.5L19.6 10.75V17.25L14 20.5L8.4 17.25V10.75L14 7.5Z" fill="#F5A623" fill-opacity="0.18" stroke="#F5A623" stroke-width="1.4" stroke-linejoin="round"/><circle cx="14" cy="14" r="2" fill="#F5A623"/></svg>`;
+}
+
+function renderSidebarQuotaStrip(acc: AccountRecord, summary: SidebarQuotaSummary | null): string {
+  if (!summary) return "";
+  // GEN-10.1: quota is shown ONCE per row — the big remaining-% in the
+  // row's top line. This strip used to repeat it twice more (segmented
+  // bar + "Sisa kuota 82% · +Ekstra" text); it now carries only what
+  // the top line doesn't: the status badge (limited / low / extra)
+  // and the reset date. Empty when neither exists.
+  const resetHtml = summary.resetText
+    ? `<span class="wx-quota-reset">${escapeHtml(summary.resetText)}</span>`
+    : "";
+  const badgeHtml =
+    summary.tone && summary.tone !== "normal"
+      ? `<span class="wx-quota-badge ${summary.tone}">${escapeHtml(t(summary.tone === "limited" ? "已限额" : summary.tone === "extra" ? "用额外" : "额度偏低"))}</span>`
+      : "";
+  if (!resetHtml && !badgeHtml) return "";
+  return `
+    <div class="wx-quota-strip ${summary.tone}" data-quota-hover-provider="${escapeHtml(acc.providerId)}" data-quota-hover-uuid="${escapeHtml(acc.uuid)}">
+      ${badgeHtml}
+      ${resetHtml}
+    </div>
+  `;
+}
+
+let activeQuotaHoverKey = "";
+let activeQuotaHoverHtml = "";
+let suppressQuotaScrollHideUntil = 0;
+
+function hideQuotaHoverPopover(): void {
+  activeQuotaHoverKey = "";
+  activeQuotaHoverHtml = "";
+  const el = document.querySelector<HTMLElement>("#wx-quota-hover-popover");
+  if (el) {
+    el.style.display = "none";
+  }
+}
+
+function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void {
+  if (!snapshot || isMobilePlatform(snapshot.platform) || modal.kind !== "none") {
+    hideQuotaHoverPopover();
+    return;
+  }
+  const providerId = stripEl.dataset.quotaHoverProvider;
+  const uuid = stripEl.dataset.quotaHoverUuid;
+  if (!providerId || !uuid) {
+    hideQuotaHoverPopover();
+    return;
+  }
+  const acc = snapshot.accounts.find((a) => a.providerId === providerId && a.uuid === uuid);
+  if (!acc || (!acc.quotaDetail && !acc.quotaText)) {
+    hideQuotaHoverPopover();
+    return;
+  }
+  const key = `${providerId}:${uuid}`;
+
+  let pop = document.querySelector<HTMLElement>("#wx-quota-hover-popover");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "wx-quota-hover-popover";
+    pop.className = "wx-quota-popover";
+    document.body.appendChild(pop);
+  }
+
+  const prov = snapshot.providers.find((p) => p.id === acc.providerId);
+  const quotaState = resolveQuotaState(acc);
+  const presence = resolveAccountPresence(snapshot, acc);
+  const badgeTone =
+    presence.state === "limited"
+      ? "limited"
+      : quotaState.status === "extra"
+        ? "extra"
+        : quotaState.status === "low" || presence.state === "low"
+          ? "low"
+          : "normal";
+  const badgeText =
+    badgeTone === "limited"
+      ? t("已限额")
+      : badgeTone === "extra"
+        ? t("用额外")
+        : badgeTone === "low"
+          ? t("额度偏低")
+          : t("在线可用");
+  const detailHtml = acc.quotaDetail
+    ? `${renderQuotaDetailPanel(acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}${
+        acc.quotaDetail.extraSubtext
+          ? `<div class="wx-quota-popover-note">${escapeHtml(tBackend(acc.quotaDetail.extraSubtext))}</div>`
+          : ""
+      }`
+    : `<div class="wx-quota-popover-fallback">${escapeHtml(tBackend(acc.quotaText || ""))}</div>`;
+
+  const nextHtml = `
+    <div class="wx-quota-popover-head">
+      <div class="wx-quota-popover-title-wrap">
+        <span class="wx-quota-popover-title">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+        <span class="wx-quota-popover-sub">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
+      </div>
+      <span class="wx-quota-popover-badge ${badgeTone}"><i></i>${escapeHtml(badgeText)}</span>
+    </div>
+    <div class="wx-quota-popover-body">${detailHtml}</div>
+  `;
+
+  const rowRect = (stripEl.closest<HTMLElement>(".wx-chat-row, .wx-contact-row") || stripEl).getBoundingClientRect();
+  const middleCol = stripEl.closest<HTMLElement>(".wx-middle-col");
+  const colRect = middleCol?.getBoundingClientRect() ?? rowRect;
+  const left = Math.max(8, Math.round(colRect.left + 8));
+  const width = Math.max(168, Math.round(colRect.width - 16));
+  const wasVisible = pop.style.display === "block" && pop.style.visibility !== "hidden";
+
+  if (wasVisible && activeQuotaHoverKey === key && activeQuotaHoverHtml === nextHtml && !fromRerender) {
+    return;
+  }
+
+  activeQuotaHoverKey = key;
+  if (activeQuotaHoverHtml !== nextHtml) {
+    pop.innerHTML = nextHtml;
+    activeQuotaHoverHtml = nextHtml;
+  }
+
+  pop.style.left = `${left}px`;
+  pop.style.width = `${width}px`;
+  if (!wasVisible) {
+    pop.style.visibility = "hidden";
+    pop.style.display = "block";
+  }
+
+  const popHeight = pop.offsetHeight || 96;
+  const top =
+    rowRect.bottom + 6 + popHeight <= window.innerHeight - 8
+      ? Math.round(rowRect.bottom + 6)
+      : Math.max(8, Math.round(rowRect.top - popHeight - 6));
+  pop.style.top = `${top}px`;
+  pop.style.visibility = "visible";
+}
+
+function renderGroupAvatarGrid(
+  state: ManagerSnapshot,
+  group: GroupChatRecord,
+  sizeClass = ""
+): string {
+  // GEN-30 (A6): a group gets ONE hexagon bee — the same avatar
+  // language as account rows — with the member count as a badge.
+  // (Preview decision: single hexagon + count badge, not a stack.)
+  // The old 2x2 member-photo collage read as a different app.
+  void state;
+  const hex = renderHexAvatarHtml({
+    pct: null,
+    status: null,
+    blobSeed: `group:${group.id}`,
+    blobColor: hiveIdentityColor(`group:${group.id}`),
+    size: sizeClass === "mini" ? "sm" : "md",
+    face: "neutral",
+  });
+  return `<span class="hive-group-hex">${hex}<span class="hive-group-count">${group.members.length}</span></span>`;
+}
+
+async function openCommunityModal(force = false): Promise<void> {
+  await setModal({ kind: "community", loading: true, data: null });
+  try {
+    const data = await invoke<CommunityQrInfo>("get_community_qr", { force });
+    if (modal.kind === "community") {
+      modal = { kind: "community", loading: false, data };
+      rerenderPreservingScroll();
+    }
+  } catch (err) {
+    if (modal.kind === "community") {
+      modal = { kind: "community", loading: false, data: null, error: String(err) };
+      rerenderPreservingScroll();
+    }
+  }
+}
+
+function renderAppLogoSvg(className: string): string {
+  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="Hive" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#F5A623"/><path d="M256 66L417 156V356L256 446L95 356V156Z" fill="#20242C"/><circle cx="256" cy="180" r="31" fill="#F5A623"/><circle cx="180" cy="294" r="31" fill="#F5A623"/><circle cx="332" cy="294" r="31" fill="#F5A623"/></svg>`;
+}
+
+function renderDesktopLeftRail(state: ManagerSnapshot): string {
+  const enabledProviders = new Set(state.providers.filter((p) => p.enabled).map((p) => p.id));
+  const anyGroupNeedsAuth = state.groupChats.some(groupHasNeedsAuth);
+  const needsAuthCount = state.accounts.filter(
+    (a) =>
+      enabledProviders.has(a.providerId) &&
+      (a.authState === "logged_out" || Boolean(findAccountPageError(state, a)))
+  ).length;
+  const unreadTotal = totalUnreadCount();
+  const badgeCount = unreadTotal > 0 ? unreadTotal : (anyGroupNeedsAuth ? 1 : 0) + needsAuthCount;
+
+  return `
+    <aside class="wx-rail" data-wx-drag="1">
+      <div class="wx-rail-drag-spacer" data-wx-drag="1"></div>
+      <div class="wx-rail-brand" data-wx-drag="1" title="${tHtml("叠号 · AI 助手多账号工作台")}">
+        ${renderAppLogoSvg("wx-rail-brand-img")}
+      </div>
+      <nav class="wx-rail-nav" aria-label="${tHtml("主导航")}">
+        <button class="wx-rail-btn ${desktopTab === "chats" ? "active" : ""}" data-desktop-tab="chats" title="${tHtml("消息与对话")}" type="button">
+          <span class="wx-rail-icon">
+            ${ICON_CHAT_BUBBLE}
+            ${badgeCount > 0 ? `<span class="wx-badge-dot">${badgeCount > 99 ? "99+" : badgeCount}</span>` : ""}
+          </span>
+          <span class="wx-rail-label">${tHtml("消息")}</span>
+        </button>
+        <button class="wx-rail-btn ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" title="${tHtml("通讯录（AI 平台与账号）")}" type="button">
+          <span class="wx-rail-icon">${ICON_CONTACTS_RAIL}</span>
+          <span class="wx-rail-label">${tHtml("通讯录")}</span>
+        </button>
+        <button class="wx-rail-btn ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" title="${tHtml("代理池路由")}" type="button">
+          <span class="wx-rail-icon">${ICON_POOL_RAIL}</span>
+          <span class="wx-rail-label">${tHtml("代理池")}</span>
+        </button>
+      </nav>
+      <div class="wx-rail-footer">
+        <button id="sync-btn" class="wx-rail-util-btn" title="${tHtml("跨设备多端加密同步")}" type="button">
+          ${ICON_SYNC}
+          <span>${tHtml("同步")}</span>
+        </button>
+        <button id="theme-toggle-btn" class="wx-rail-util-btn" title="${tHtml("外观主题：{0}（点击切换）", themeLabel(themeMode))}" type="button">
+          ${themeIcon(themeMode)}
+          <span>${themeLabel(themeMode)}</span>
+        </button>
+        <button id="check-update-btn" class="wx-rail-util-btn ${updateState.result?.hasUpdate ? "has-update" : ""}" title="${updateState.result?.hasUpdate ? t("发现新版本 v{0}（点击更新）", escapeHtml(updateState.result.latestVersion)) : t("检查更新")}" type="button">
+          ${ICON_UPDATE}
+          <span>${updateState.result?.hasUpdate ? t("新版") : t("更新")}</span>
+          ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
+        </button>
+        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1134249277")}" type="button">
+          ${ICON_COMMUNITY}
+          <span>${tHtml("交流群")}</span>
+        </button>
+        <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("托盘常驻与全局快捷键设置")}" type="button">
+          ${ICON_SETTINGS}
+          <span>${tHtml("设置")}</span>
+          ${state.globalShortcutError ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
+        </button>
+      </div>
+    </aside>
+    <div id="wx-rail-resizer" class="wx-col-resizer wx-rail-resizer" title="${tHtml("拖拽缩放导航栏宽度（双击恢复默认，拖至最左收起）")}"></div>
+  `;
+}
+
+function renderDesktopPaneToggleGroup(): string {
+  return `
+    <div class="wx-pane-toggle-group" role="group" aria-label="${tHtml("侧栏折叠控制")}">
+      <button class="wx-pane-toggle-btn ${desktopSidebarLayout.railVisible ? "active" : ""}" data-toggle-desktop-pane="rail" title="${desktopSidebarLayout.railVisible ? t("收起导航与设置栏") : t("展开导航与设置栏")}" type="button">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="8.5" y1="3" x2="8.5" y2="21"/></svg>
+        <span>${tHtml("导航")}</span>
+      </button>
+      <button class="wx-pane-toggle-btn ${desktopSidebarLayout.listVisible ? "active" : ""}" data-toggle-desktop-pane="list" title="${desktopSidebarLayout.listVisible ? t("收起账号与会话列表") : t("展开账号与会话列表")}" type="button">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="11.5" y1="3" x2="11.5" y2="21"/></svg>
+        <span>${tHtml("列表")}</span>
+      </button>
+    </div>
+  `;
+}
+
+function renderDesktopQuickMenu(state: ManagerSnapshot): string {
+  if (!desktopQuickMenuOpen) return "";
+  const enabledProviders = state.providers.filter((p) => p.enabled);
+  return `
+    <div id="desktop-quick-backdrop" class="wx-plus-backdrop"></div>
+    <div class="wx-plus-menu" role="menu">
+      <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">
+        <span class="wx-plus-icon">${ICON_GROUP}</span>
+        <span>${tHtml("发起多 AI 群聊")}</span>
+      </button>
+      <div class="wx-plus-divider"></div>
+      ${enabledProviders
+        .map(
+          (p) => `
+        <button class="wx-plus-item" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">
+          <span class="wx-plus-icon">${renderProviderLogo(p, "wx-plus-logo")}</span>
+          <span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span>
+        </button>
+      `
+        )
+        .join("")}
+      <div class="wx-plus-divider"></div>
+      <button class="wx-plus-item" data-desktop-quick-action="custom-provider" type="button">
+        <span class="wx-plus-icon">${ICON_PLUS}</span>
+        <span>${tHtml("添加自定义 AI 站点")}</span>
+      </button>
+      <button class="wx-plus-item" data-desktop-quick-action="external" type="button">
+        <span class="wx-plus-icon">${ICON_CONTACTS}</span>
+        <span>${tHtml("管理 API / CLI 成员")}</span>
+      </button>
+      <button class="wx-plus-item" data-desktop-quick-action="proxy-pool" type="button">
+        <span class="wx-plus-icon">${ICON_POOL_RAIL}</span>
+        <span>${tHtml("管理代理池")}</span>
+      </button>
+      <button class="wx-plus-item" data-desktop-quick-action="sync" type="button">
+        <span class="wx-plus-icon">${ICON_SYNC}</span>
+        <span>${tHtml("多端加密同步")}</span>
+      </button>
+      <div class="wx-plus-divider"></div>
+      <button class="wx-plus-item" data-desktop-quick-action="hive-needsyou" type="button">
+        <span class="wx-plus-icon">${ICON_NEEDS_YOU}</span>
+        <span>${tHtml("需要你处理")}</span>
+      </button>
+      <button class="wx-plus-item" data-desktop-quick-action="hive-media" type="button">
+        <span class="wx-plus-icon">${ICON_HIVE_MEDIA}</span>
+        <span>Media Vault</span>
+      </button>
+      <button class="wx-plus-item" data-desktop-quick-action="hive-avatars" type="button">
+        <span class="wx-plus-icon">${ICON_HIVE_AVATARS}</span>
+        <span>Foto Akun</span>
+      </button>
+    </div>
+  `;
+}
+
+type ChatFilterPill = {
+  id: string;
+  label: string;
+  hasUnread: boolean;
+  hasAlert: boolean;
+};
+
+function buildChatPlatformFilterPills(state: ManagerSnapshot): ChatFilterPill[] {
+  const pills: ChatFilterPill[] = [{ id: "all", label: t("全部"), hasUnread: false, hasAlert: false }];
+  if (state.groupChats.length > 0) {
+    pills.push({
+      id: "group",
+      label: t("群聊"),
+      hasUnread: state.groupChats.some((g) => getUnreadCount(unreadKeyForGroup(g.id)) > 0),
+      hasAlert: state.groupChats.some((g) => groupHasNeedsAuth(g)),
+    });
+  }
+  const byProvider = new Map<string, AccountRecord[]>();
+  for (const acc of state.accounts) {
+    const arr = byProvider.get(acc.providerId);
+    if (arr) arr.push(acc);
+    else byProvider.set(acc.providerId, [acc]);
+  }
+  for (const prov of state.providers) {
+    if (!prov.enabled) continue;
+    const accs = byProvider.get(prov.id) ?? [];
+    if (prov.isCustom && accs.length === 0) continue;
+    pills.push({
+      id: prov.id,
+      label: localizeProviderShortName(prov),
+      hasUnread: accs.some((a) => getUnreadCount(unreadKeyForAccount(a.providerId, a.uuid)) > 0),
+      hasAlert: accs.some((a) => {
+        const p = resolveAccountPresence(state, a);
+        return p.state === "offline" || p.state === "limited";
+      }),
+    });
+  }
+  const exts = state.externalAgents ?? [];
+  if (exts.length > 0) {
+    pills.push({
+      id: "external",
+      label: "API/CLI",
+      hasUnread: exts.some((e) =>
+        getUnreadCount(unreadKeyForAccount(e.kind === "openai_api" ? "api" : "cli", e.id)) > 0
+      ),
+      hasAlert: false,
+    });
+  }
+  return pills;
+}
+
+function resolveEffectiveChatFilter(pills: ChatFilterPill[]): string {
+  return pills.some((p) => p.id === chatPlatformFilter) ? chatPlatformFilter : "all";
+}
+
+function matchesChatFilterForHit(hit: GlobalSearchHit, filter: string): boolean {
+  if (filter === "all") return true;
+  if (filter === "group") return hit.kind === "group";
+  if (filter === "external") {
+    return hit.kind !== "group" && (hit.providerId === "api" || hit.providerId === "cli");
+  }
+  return hit.kind !== "group" && hit.providerId === filter;
+}
+
+function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" | "mobile"): string {
+  const pills = buildChatPlatformFilterPills(state);
+  if (pills.length <= 2) return "";
+  const activeId = resolveEffectiveChatFilter(pills);
+  return `
+    <div class="wx-chat-filter-bar ${variant === "mobile" ? "is-mobile" : ""}" role="tablist">
+      ${pills
+        .map((p) => {
+          const active = p.id === activeId;
+          // GEN-26 (audit C3): the filter dot now says what it means
+          // (title + aria-label) instead of glowing unexplained.
+          const dotHtml =
+            !active && p.hasUnread
+              ? `<span class="wx-filter-dot unread" title="${tHtml("有未读消息")}" aria-label="${tHtml("有未读消息")}"></span>`
+              : !active && p.hasAlert
+                ? `<span class="wx-filter-dot alert" title="${tHtml("需要你处理")}" aria-label="${tHtml("需要你处理")}"></span>`
+                : "";
+          return `<button class="wx-chat-filter-pill ${active ? "active" : ""}" data-chat-filter="${escapeHtml(p.id)}" role="tab" aria-selected="${active}" type="button">${escapeHtml(p.label)}${dotHtml}</button>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  const directChatMap = new Map<string, CueDirectChatRecord>();
+  for (const dc of state.cueDirectChats ?? []) {
+    directChatMap.set(`${dc.providerId ?? "cue"}:${dc.accountUuid}`, dc);
+  }
+  const q = query.trim().toLowerCase();
+  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
+
+  type ChatEntry = {
+    id: string;
+    pinned: boolean;
+    active: boolean;
+    orderRank: number;
+    timeMs: number;
+    html: string;
+  };
+
+  const entries: ChatEntry[] = [];
+
+  if (effectiveFilter === "all" || effectiveFilter === "group") {
+    for (const g of state.groupChats) {
+    const memberNames = g.members
+      .map((m) => resolveMemberMeta(state, m).alias)
+      .join(" ");
+    if (
+      q &&
+      !g.name.toLowerCase().includes(q) &&
+      !memberNames.toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const lastMsg = g.messages[g.messages.length - 1];
+    const lastTs = lastMsg?.createdAtMs ?? g.createdAtMs;
+    const rawPreview = lastMsg
+      ? lastMsg.content.trim()
+        ? `${lastMsg.senderName || (lastMsg.role === "user" ? t("我") : "AI")}: ${hiveSnippetText(lastMsg.content)}`
+        : lastMsg.media && lastMsg.media.length > 0
+          ? t("{0}: [附件 {1}]", lastMsg.senderName || "AI", lastMsg.media.length)
+          : t("{0} 位成员协同", g.members.length)
+      : t("{0} 个 AI 成员 · 点击进入协同", g.members.length);
+    const active = viewMode === "groups" && state.activeGroupId === g.id;
+    const needsAuth = groupHasNeedsAuth(g);
+    const id = `group:${g.id}`;
+    const pinned = desktopPinnedIds.has(id);
+    const unread = getUnreadCount(unreadKeyForGroup(g.id));
+
+    entries.push({
+      id,
+      pinned,
+      active,
+      orderRank: 0,
+      timeMs: lastTs,
+      html: `
+        <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}">
+          <div class="wx-chat-avatar wx-group-avatar-wrap">
+            ${renderGroupAvatarGrid(state, g)}
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : needsAuth ? `<span class="wx-presence-dot offline" title="${tHtml("部分成员需重新认证")}">!</span>` : ""}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(g.name)}</span>
+              <span class="wx-brand-tag group">${tHtml("群({0})", g.members.length)}</span>
+              <span class="wx-chat-time">${escapeHtml(formatShortTime(lastTs))}</span>
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview">${escapeHtml(rawPreview)}</span>
+              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+  }
+
+  for (const acc of state.accounts) {
+    if (effectiveFilter !== "all" && effectiveFilter !== acc.providerId) continue;
+    const prov = providerMap.get(acc.providerId);
+    if (!prov || !prov.enabled) continue;
+    const directChat = directChatMap.get(`${acc.providerId}:${acc.uuid}`);
+    const lastDirect = directChat?.messages[directChat.messages.length - 1];
+    const pageError = findAccountPageError(state, acc);
+    const quotaState = resolveQuotaState(acc);
+    if (
+      q &&
+      !acc.alias.toLowerCase().includes(q) &&
+      !prov.name.toLowerCase().includes(q) &&
+      !prov.shortName.toLowerCase().includes(q) &&
+      !(acc.proxyUrl ?? "").toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const active = viewMode === "provider" && isSameKey(state.activeAccount, acc);
+    const switching = isSameKey(effectiveSwitchingKey(state), acc);
+    const lightweight = usesNativeDirectStage(acc);
+    const presence = resolveAccountPresence(state, acc);
+    const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
+    const id = `acc:${acc.providerId}:${acc.uuid}`;
+    const pinned = desktopPinnedIds.has(id);
+    const isAlertSub = presence.state === "offline" || presence.state === "limited";
+    let preview = lightweight ? t("⚡ 轻量原生对话") : t("点击打开会话");
+    if (presence.state === "offline") {
+      preview = pageError ? tBackend(pageError) : t("登录态失效，请重登");
+    } else if (presence.state === "limited" && !lastDirect) {
+      preview = t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "");
+    } else if (lastDirect) {
+      const lastDirectText = hiveSnippetText(lastDirect.content);
+      preview = lastDirectText
+        ? `${lastDirect.role === "user" ? t("我: ") : ""}${lastDirectText}`
+        : t("[附件 {0}]", lastDirect.media?.length ?? 1);
+    } else if (!sidebarQuota && acc.quotaText) {
+      preview = tBackend(acc.quotaText);
+    } else if (sidebarQuota) {
+      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+    }
+    const timeMs = lastDirect?.createdAtMs ?? acc.createdAtMs;
+    const timeText = lastDirect ? formatShortTime(lastDirect.createdAtMs) : "";
+    const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
+
+    entries.push({
+      id,
+      pinned,
+      active,
+      orderRank: 1,
+      timeMs,
+      html: `
+        <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" style="${hiveIdcStyle(acc)}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
+            ${(() => {
+              const av = resolveAccountAvatarUrl(acc);
+              return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
+            })()}
+            <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(resolveAccountDisplayName(acc, prov))}</span>
+              <span class="hive-row-mode">${lightweight ? "Direct" : "Web"}</span>
+              ${unread > 0 ? `<span class="hive-unread-count">(${unread})</span>` : ""}
+              ${(() => { const hp = hiveRemainingPct(acc, presence, quotaState); const hs = hiveQuotaStatus(acc, presence, quotaState); return hp !== null && hs ? `<span class="hive-row-pct st-${hs}">${hp}%<span class="hive-row-pct-word">${tHtml("剩余")}</span></span>` : ""; })()}
+              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
+              <span class="wx-chat-sub-ops">
+                <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+                <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>
+              </span>
+            </div>
+            ${renderSidebarQuotaStrip(acc, sidebarQuota)}
+          </div>
+        </div>
+      `,
+    });
+  }
+
+  for (const ext of state.externalAgents ?? []) {
+    if (effectiveFilter !== "all" && effectiveFilter !== "external") continue;
+    const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+    if (
+      q &&
+      !ext.name.toLowerCase().includes(q) &&
+      !(ext.model || "").toLowerCase().includes(q) &&
+      !(ext.command || "").toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const directChat = directChatMap.get(`${pid}:${ext.id}`);
+    const lastDirect = directChat?.messages[directChat.messages.length - 1];
+    const active =
+      viewMode === "provider" &&
+      state.activeAccount?.providerId === pid &&
+      state.activeAccount?.uuid === ext.id;
+    const id = `ext:${ext.id}`;
+    const pinned = desktopPinnedIds.has(id);
+    const lastDirectText = lastDirect ? hiveSnippetText(lastDirect.content) : "";
+    const preview = lastDirectText
+      ? `${lastDirect?.role === "user" ? t("我: ") : ""}${lastDirectText}`
+      : ext.kind === "openai_api"
+        ? ext.model || ext.baseUrl || "OpenAI API"
+        : [ext.command, ...ext.args].join(" ") || t("本地 CLI");
+    const timeMs = lastDirect?.createdAtMs ?? ext.createdAtMs;
+    const timeText = lastDirect ? formatShortTime(lastDirect.createdAtMs) : "";
+
+    entries.push({
+      id,
+      pinned,
+      active,
+      orderRank: 2,
+      timeMs,
+      html: `
+        <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}">
+          <div class="wx-chat-avatar wx-ext-avatar">
+            <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
+            ${active ? `<span class="wx-online-pip"></span>` : ""}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
+              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview">${escapeHtml(preview)}</span>
+              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
+  entries.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (a.orderRank !== b.orderRank) return a.orderRank - b.orderRank;
+    if (a.orderRank === 0) return b.timeMs - a.timeMs;
+    return 0;
+  });
+
+  const searchHits = q
+    ? searchAllMessages(state, query).filter((h) => matchesChatFilterForHit(h, effectiveFilter))
+    : [];
+  const hitsHtml =
+    searchHits.length > 0
+      ? `
+        <div class="wx-search-hits-section">
+          <div class="wx-search-hits-title">${tHtml("聊天记录 ({0})", searchHits.length)}</div>
+          ${searchHits
+            .map((h) => {
+              const attrs =
+                h.kind === "group"
+                  ? `data-jump-hit-group="${escapeHtml(h.groupId!)}" data-jump-msg-id="${escapeHtml(h.msgId)}"`
+                  : `data-jump-hit-provider="${escapeHtml(h.providerId!)}" data-jump-hit-uuid="${escapeHtml(h.accountUuid!)}" data-jump-hit-topic="${escapeHtml(h.topicId ?? "")}" data-jump-msg-id="${escapeHtml(h.msgId)}"`;
+              return `
+                <button class="wx-search-hit-row" ${attrs} type="button">
+                  <div class="wx-search-hit-top">
+                    <span class="wx-search-hit-name">${escapeHtml(h.title)}</span>
+                    <span class="wx-brand-tag">${escapeHtml(h.badge)}</span>
+                    <span class="wx-chat-time">${escapeHtml(formatShortTime(h.createdAtMs))}</span>
+                  </div>
+                  <div class="wx-search-hit-snippet">${escapeHtml(h.snippet)}</div>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+  if (entries.length === 0 && searchHits.length === 0) {
+    if (effectiveFilter !== "all") {
+      const filterProv = providerMap.get(effectiveFilter);
+      return `
+        <div class="wx-empty-col">
+          <div class="wx-empty-text">${tHtml("当前分类下暂无匹配会话")}</div>
+          <div class="wx-empty-actions">
+            ${filterProv && filterProv.enabled ? `<button class="wx-pill-btn primary" data-desktop-quick-add="${escapeHtml(filterProv.id)}" type="button">${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(filterProv)))}</button>` : ""}
+            <button class="wx-pill-btn ${filterProv && filterProv.enabled ? "" : "primary"}" data-chat-filter="all" type="button">${tHtml("查看全部会话")}</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="wx-empty-col">
+        <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
+        <div class="wx-empty-actions">
+          <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
+          <button class="wx-pill-btn" data-desktop-quick-add="cue" type="button">${tHtml("+ 添加账号")}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `<div class="wx-chat-list">${entries.map((e) => e.html).join("")}${hitsHtml}</div>`;
+}
+
+function renderDesktopContactsTab(
+  state: ManagerSnapshot,
+  provider: ProviderInfo,
+  query: string
+): string {
+  const q = query.trim().toLowerCase();
+  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const canReorder =
+    modal.kind === "none" && state.conflicts.length === 0 && !busy;
+
+  const sectionsHtml = enabledProviders
+    .map((p) => {
+      const pAccounts = state.accounts.filter((a) => a.providerId === p.id);
+      const filtered = q
+        ? pAccounts.filter(
+            (a) =>
+              a.alias.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q) ||
+              p.shortName.toLowerCase().includes(q) ||
+              (a.proxyUrl ?? "").toLowerCase().includes(q)
+          )
+        : pAccounts;
+      if (q && filtered.length === 0 && !p.name.toLowerCase().includes(q)) {
+        return "";
+      }
+      const groupKey = `provider:${p.id}`;
+      const collapsed = !q && desktopCollapsedGroups.has(groupKey);
+      const isSelectedProv = p.id === provider.id;
+
+      return `
+        <div class="wx-contact-section ${isSelectedProv ? "current-prov" : ""}">
+          <div class="wx-group-head" data-toggle-desktop-group="${escapeHtml(groupKey)}">
+            <span class="wx-chevron">${collapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
+            <span class="wx-group-logo-wrap">${renderProviderLogo(p, "wx-group-logo")}</span>
+            <span class="wx-group-title">${escapeHtml(localizeProviderName(p))}</span>
+            <span class="wx-group-count">${filtered.length}</span>
+            ${p.isCustom ? `<button class="wx-group-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" title="${tHtml("删除自定义站点「{0}」", escapeHtml(localizeProviderName(p)))}" type="button">${ICON_TRASH}</button>` : ""}
+            <button class="wx-group-add-btn" data-desktop-add-provider="${escapeHtml(p.id)}" title="${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}" type="button">${ICON_PLUS}</button>
+          </div>
+          ${
+            collapsed
+              ? ""
+              : `<div class="wx-contact-items">
+                  ${
+                    filtered.length === 0
+                      ? `<div class="wx-contact-empty" data-desktop-add-provider="${escapeHtml(p.id)}">${tHtml("点击添加第一个 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</div>`
+                      : filtered
+                          .map((acc) => {
+                            const active = viewMode === "provider" && isSameKey(state.activeAccount, acc);
+                            const switching = isSameKey(effectiveSwitchingKey(state), acc);
+                            const quotaState = resolveQuotaState(acc);
+                            const pageError = findAccountPageError(state, acc);
+                            const presence = resolveAccountPresence(state, acc);
+                            const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
+                            const isAlertSub = presence.state === "offline" || presence.state === "limited";
+                            const poolSummary = resolveAccountPoolSummary(state, acc);
+                            const poolRouteText = poolSummary
+                              ? poolSummary.pinnedNodeName
+                                ? t("池:{0}·{1}", poolSummary.poolName, poolSummary.pinnedNodeName)
+                                : t("池:{0}", poolSummary.poolName)
+                              : acc.proxyUrl
+                                ? t("独立代理")
+                                : "";
+                            const statusSub =
+                              presence.state === "offline"
+                                ? (pageError ? tBackend(pageError) : t("需重登"))
+                                : !sidebarQuota
+                                  ? presence.state === "limited"
+                                    ? t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "")
+                                    : acc.quotaText ? tBackend(acc.quotaText) : ""
+                                  : "";
+                            const subParts = [
+                              statusSub,
+                              poolRouteText,
+                              usesNativeDirectStage(acc) ? t("⚡协议") : t("网页"),
+                            ].filter(Boolean);
+                            return `
+                              <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" style="${hiveIdcStyle(acc)}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${isSelectedProv && canReorder ? `draggable="true"` : ""}>
+                                <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}">
+                                  ${(() => {
+                                    const av = resolveAccountAvatarUrl(acc);
+                                    return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
+                                  })()}
+                                  ${renderPresencePip(presence)}
+                                </div>
+                                <div class="wx-contact-meta">
+                                  <div class="wx-contact-name-row">
+                                    <span class="wx-contact-name">${escapeHtml(resolveAccountDisplayName(acc, p))}</span>
+                                  </div>
+                                  <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
+                                  ${renderSidebarQuotaStrip(acc, sidebarQuota)}
+                                </div>
+                                <div class="wx-row-ops row-ops">
+                                  <button class="wx-row-op-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("编辑")}" type="button">${ICON_EDIT}</button>
+                                  <button class="wx-row-op-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除")}" type="button">${ICON_TRASH}</button>
+                                </div>
+                              </div>
+                            `;
+                          })
+                          .join("")
+                  }
+                </div>`
+          }
+        </div>
+      `;
+    })
+    .join("");
+
+  const extAgents = (state.externalAgents ?? []).filter(
+    (e) =>
+      !q ||
+      e.name.toLowerCase().includes(q) ||
+      (e.model || "").toLowerCase().includes(q) ||
+      (e.command || "").toLowerCase().includes(q)
+  );
+  const extCollapsed = !q && desktopCollapsedGroups.has("ext:all");
+  const extSectionHtml = `
+    <div class="wx-contact-section">
+      <div class="wx-group-head" data-toggle-desktop-group="ext:all">
+        <span class="wx-chevron">${extCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
+        <span class="wx-group-icon-pill ext">AI</span>
+        <span class="wx-group-title">${tHtml("API / CLI 智能体")}</span>
+        <span class="wx-group-count">${extAgents.length}</span>
+        <button class="wx-group-add-btn" data-desktop-quick-action="external" title="${tHtml("管理 API / CLI")}" type="button">${ICON_EDIT}</button>
+      </div>
+      ${
+        extCollapsed
+          ? ""
+          : `<div class="wx-contact-items">
+              ${
+                extAgents.length === 0
+                  ? `<div class="wx-contact-empty" data-desktop-quick-action="external">${tHtml("点击接入 OpenAI API 或本地 CLI")}</div>`
+                  : extAgents
+                      .map((e) => {
+                        const pid: ProviderId = e.kind === "openai_api" ? "api" : "cli";
+                        const active =
+                          viewMode === "provider" &&
+                          state.activeAccount?.providerId === pid &&
+                          state.activeAccount?.uuid === e.id;
+                        return `
+                          <div class="wx-contact-row ${active ? "active" : ""}" data-desktop-ext-id="${escapeHtml(e.id)}">
+                            <div class="wx-contact-avatar wx-ext-avatar">
+                              <span>${escapeHtml(Array.from(e.name.trim())[0] || "A")}</span>
+                              ${active ? `<span class="wx-online-pip"></span>` : ""}
+                            </div>
+                            <div class="wx-contact-meta">
+                              <div class="wx-contact-name-row">
+                                <span class="wx-contact-name">${escapeHtml(e.name)}</span>
+                                <span class="wx-brand-tag ext">${e.kind === "openai_api" ? "API" : "CLI"}</span>
+                              </div>
+                              <div class="wx-contact-sub">${escapeHtml(e.kind === "openai_api" ? e.model || e.baseUrl : [e.command, ...e.args].join(" "))}</div>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join("")
+              }
+            </div>`
+      }
+    </div>
+  `;
+
+  const matchedGroups = state.groupChats.filter(
+    (g) => !q || g.name.toLowerCase().includes(q)
+  );
+  const groupsCollapsed = !q && desktopCollapsedGroups.has("groups:all");
+  const groupsSectionHtml = `
+    <div class="wx-contact-section">
+      <div class="wx-group-head" data-toggle-desktop-group="groups:all">
+        <span class="wx-chevron">${groupsCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
+        <span class="wx-group-icon-pill group">${ICON_GROUP}</span>
+        <span class="wx-group-title">${tHtml("多 AI 协同群聊")}</span>
+        <span class="wx-group-count">${matchedGroups.length}</span>
+        <button class="wx-group-add-btn" data-desktop-quick-action="create-group" title="${tHtml("发起新群聊")}" type="button">${ICON_PLUS}</button>
+      </div>
+      ${
+        groupsCollapsed
+          ? ""
+          : `<div class="wx-contact-items">
+              ${
+                matchedGroups.length === 0
+                  ? `<div class="wx-contact-empty" data-desktop-quick-action="create-group">${tHtml("点击发起第一个多 AI 群聊")}</div>`
+                  : matchedGroups
+                      .map((g) => {
+                        const active = viewMode === "groups" && state.activeGroupId === g.id;
+                        return `
+                          <div class="wx-contact-row ${active ? "active" : ""}" data-select-group-id="${escapeHtml(g.id)}">
+                            <div class="wx-contact-avatar wx-group-avatar-wrap">
+                              ${renderGroupAvatarGrid(state, g, "mini")}
+                            </div>
+                            <div class="wx-contact-meta">
+                              <div class="wx-contact-name-row">
+                                <span class="wx-contact-name">${escapeHtml(g.name)}</span>
+                              </div>
+                              <div class="wx-contact-sub">${tHtml("{0} 个成员 · {1} 条消息", g.members.length, g.messages.length)}</div>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join("")
+              }
+            </div>`
+      }
+    </div>
+  `;
+
+  const alertCount = collectDashboardAlertItems(state).length;
+  return `
+    <div class="wx-contacts-toolbar">
+      <button id="smart-switch-btn" class="wx-tool-chip" title="${tHtml("智能切到 {0} 最高额度账号", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_BOLT}<span>${tHtml("智能切号")}</span></button>
+      <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
+      <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷额度")}</span></button>
+      <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
+      <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
+    </div>
+    <div class="wx-contacts-scroll-body">
+      ${sectionsHtml}
+      ${extSectionHtml}
+      ${groupsSectionHtml}
+    </div>
+  `;
+}
+
+function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
+  const pools = state.proxyPools ?? [];
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? pools.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.proxies.some((x) => x.toLowerCase().includes(q)) ||
+          (p.subscriptionUrl ?? "").toLowerCase().includes(q) ||
+          (p.subscriptionNodes ?? []).some((n) => n.name.toLowerCase().includes(q)) ||
+          (p.timezone ?? "").toLowerCase().includes(q)
+      )
+    : pools;
+  const boundCountByPool = new Map<string, AccountRecord[]>();
+  for (const acc of state.accounts) {
+    if (acc.proxyPoolId) {
+      const arr = boundCountByPool.get(acc.proxyPoolId) ?? [];
+      arr.push(acc);
+      boundCountByPool.set(acc.proxyPoolId, arr);
+    }
+  }
+  const directCustomProxies = state.accounts.filter(
+    (a) =>
+      !a.proxyPoolId &&
+      a.proxyUrl &&
+      (!q ||
+        a.alias.toLowerCase().includes(q) ||
+        a.proxyUrl.toLowerCase().includes(q))
+  );
+
+  return `
+    <div class="wx-pools-col">
+      <div class="wx-pools-head-card">
+        <div>
+          <div class="wx-pools-title">${tHtml("全局代理池")}</div>
+          <div class="wx-pools-sub">${tHtml("共 {0} 个代理池 · 自动健康检查与轮询隔离", pools.length)}</div>
+        </div>
+        <button id="proxy-pool-btn" class="wx-pill-btn primary" type="button">${tHtml("管理代理池")}</button>
+      </div>
+      ${
+        filtered.length === 0
+          ? `<div class="wx-empty-col">
+               <div class="wx-empty-text">${q ? t("未找到匹配的代理池") : t("尚未创建代理池")}</div>
+               <button class="wx-pill-btn primary" data-desktop-quick-action="proxy-pool" type="button">${tHtml("+ 新建代理池")}</button>
+             </div>`
+          : `<div class="wx-pool-list">
+              ${filtered
+                .map((pool) => {
+                  const bound = boundCountByPool.get(pool.id) ?? [];
+                  const subCount = (pool.subscriptionNodes ?? []).filter((n) => n.enabled).length;
+                  const totalNodes = pool.proxies.length + subCount;
+                  return `
+                    <div class="wx-pool-card" data-desktop-quick-action="proxy-pool">
+                      <div class="wx-pool-card-top">
+                        <span class="wx-pool-name">${escapeHtml(pool.name)}</span>
+                        <span class="wx-brand-tag">${tHtml("{0} 节点{1}", totalNodes, subCount > 0 ? t(" · 含订阅") : "")}</span>
+                      </div>
+                      <div class="wx-pool-meta">
+                        <span>${tHtml("时区: {0}", escapeHtml(pool.timezone || t("跟随系统")))}</span>
+                        <span>${tHtml("已绑 {0} 账号", bound.length)}</span>
+                      </div>
+                      ${
+                        bound.length > 0
+                          ? `<div class="wx-pool-accounts">${bound
+                              .slice(0, 4)
+                              .map((a) => `<span class="wx-pool-acc-chip">${escapeHtml(a.alias)}</span>`)
+                              .join("")}${bound.length > 4 ? `<span class="wx-pool-acc-chip">+${bound.length - 4}</span>` : ""}</div>`
+                          : ""
+                      }
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>`
+      }
+      ${
+        directCustomProxies.length > 0
+          ? `<div class="wx-pool-standalone">
+               <div class="wx-group-title">${tHtml("独立代理账号 ({0})", directCustomProxies.length)}</div>
+               ${directCustomProxies
+                 .map(
+                   (a) => `
+                 <div class="wx-contact-row" data-provider-id="${escapeHtml(a.providerId)}" data-switch-uuid="${escapeHtml(a.uuid)}">
+                   <div class="wx-contact-avatar"><span>${escapeHtml(computeAvatarText(a))}</span></div>
+                   <div class="wx-contact-meta">
+                     <div class="wx-contact-name">${escapeHtml(a.alias)}</div>
+                     <div class="wx-contact-sub">${escapeHtml(a.proxyUrl || "")}</div>
+                   </div>
+                 </div>
+               `
+                 )
+                 .join("")}
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInfo): string {
+  let bodyHtml = "";
+  if (desktopTab === "chats") {
+    bodyHtml = renderDesktopChatsTab(state, desktopSearchQuery);
+  } else if (desktopTab === "contacts") {
+    bodyHtml = renderDesktopContactsTab(state, provider, desktopSearchQuery);
+  } else {
+    bodyHtml = renderDesktopPoolsTab(state, desktopSearchQuery);
+  }
+  const placeholder =
+    desktopTab === "chats"
+      ? t("搜索会话、AI 或群聊...")
+      : desktopTab === "contacts"
+        ? t("搜索平台、账号、代理...")
+        : t("搜索代理池或节点...");
+
+  return `
+    <section class="middle-column wx-middle-col">
+      <div class="wx-search-bar" data-wx-drag="1">
+        <div class="wx-search-box">
+          <span class="wx-search-icon">${ICON_SEARCH}</span>
+          <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${placeholder}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" />
+          ${desktopSearchQuery ? `<button id="desktop-search-clear" class="wx-search-clear" title="${tHtml("清除搜索")}" type="button">×</button>` : ""}
+        </div>
+        <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${tHtml("快速新建 / 管理")}" type="button">${ICON_PLUS}</button>
+      </div>
+      ${renderDesktopQuickMenu(state)}
+      ${desktopTab === "chats" ? renderChatPlatformFilterBar(state, "desktop") : ""}
+      ${renderConflictsHtml(state)}
+      <div class="wx-list-scroll account-list">
+        ${bodyHtml}
+      </div>
+      <div id="wx-list-resizer" class="wx-col-resizer wx-list-resizer" title="${tHtml("拖拽缩放账号列表宽度（双击恢复默认，拖至最左收起）")}"></div>
+    </section>
+  `;
+}
+
+function renderDesktopDetailDrawer(
+  state: ManagerSnapshot,
+  _provider: ProviderInfo,
+  isGroupsView: boolean
+): string {
+  const closeHeader = `
+    <div class="wx-drawer-header">
+      <span>${tHtml("详情信息")}</span>
+      <button id="desktop-drawer-close-btn" class="wx-drawer-close" title="${tHtml("收起详情")}" type="button">×</button>
+    </div>
+  `;
+
+  if (isGroupsView) {
+    const group =
+      state.groupChats.find((g) => g.id === state.activeGroupId) ??
+      state.groupChats[0] ??
+      null;
+    if (!group) return "";
+    const modeLabel = t("并行广播");
+    return `
+      <aside class="wx-detail-drawer">
+        ${closeHeader}
+        <div class="wx-drawer-body">
+          <div class="wx-drawer-card">
+            <div class="wx-drawer-title-row">
+              <span class="wx-drawer-name">${escapeHtml(group.name)}</span>
+              <span class="wx-brand-tag group">${escapeHtml(modeLabel)}</span>
+            </div>
+            <div class="wx-drawer-kv"><span>${tHtml("成员数量")}</span><strong>${tHtml("{0} 个", group.members.length)}</strong></div>
+            <div class="wx-drawer-kv"><span>${tHtml("消息总数")}</span><strong>${tHtml("{0} 条", group.messages.length)}</strong></div>
+            <div class="wx-drawer-kv"><span>${tHtml("共享技能")}</span><strong>${tHtml("{0} 启用", group.sharedSkills.filter((s) => s.enabled).length)}</strong></div>
+          </div>
+          <div class="wx-drawer-section-title">${tHtml("群成员 ({0})", group.members.length)}</div>
+          <div class="wx-drawer-member-grid">
+            ${group.members
+              .map((m) => {
+                const meta = resolveMemberMeta(state, m);
+                const role = group.memberRoles.find(
+                  (r) => sameAccountKey(r.member, m)
+                )?.role;
+                const memberAttr = isExternalProviderId(m.providerId)
+                  ? `data-desktop-ext-id="${escapeHtml(m.uuid)}"`
+                  : `data-provider-id="${escapeHtml(m.providerId)}" data-switch-uuid="${escapeHtml(m.uuid)}"`;
+                const ch = Array.from((meta.alias || "A").trim())[0] || "A";
+                const accRec = !isExternalProviderId(m.providerId) ? findAccountRecord(state, m) : undefined;
+                const mPresence = accRec ? resolveAccountPresence(state, accRec) : null;
+                return `
+                  <button class="wx-drawer-grid-item" ${memberAttr} title="${escapeHtml(`${meta.alias} (${meta.providerShort})${role ? ` · ${role}` : ""}`)}" type="button">
+                    <span class="wx-drawer-grid-avatar">
+                      ${(() => {
+                        const av = resolveAccountAvatarUrl(accRec);
+                        return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(ch.toUpperCase())}</span>`;
+                      })()}
+                      ${mPresence ? renderPresencePip(mPresence) : ""}
+                    </span>
+                    <span class="wx-drawer-grid-name">${escapeHtml(meta.alias)}</span>
+                  </button>
+                `;
+              })
+              .join("")}
+            <button id="drawer-group-edit-add-btn" class="wx-drawer-grid-item add" title="${tHtml("添加 / 调整群成员")}" type="button">
+              <span class="wx-drawer-grid-avatar add">${ICON_PLUS}</span>
+              <span class="wx-drawer-grid-name">${tHtml("调整")}</span>
+            </button>
+          </div>
+          ${
+            group.sharedContext.trim()
+              ? `<div class="wx-drawer-section-title">${tHtml("共享上下文")}</div>
+                 <div class="wx-drawer-context-box">${escapeHtml(group.sharedContext.trim())}</div>`
+              : ""
+          }
+          <div class="wx-drawer-section-title">${tHtml("群操作")}</div>
+          <div class="wx-drawer-actions">
+            <button id="drawer-group-edit-btn" class="wx-drawer-btn" type="button">${tHtml("编辑群名与成员")}</button>
+            <button id="drawer-group-knowledge-btn" class="wx-drawer-btn" type="button">${tHtml("配置共享上下文与技能")}</button>
+            <button class="wx-drawer-btn" data-desktop-pin-id="${escapeHtml(`group:${group.id}`)}" type="button">${desktopPinnedIds.has(`group:${group.id}`) ? t("取消置顶群聊") : t("置顶该群聊")}</button>
+            <button id="drawer-group-export-btn" class="wx-drawer-btn" type="button" ${group.messages.length === 0 ? "disabled" : ""}>${tHtml("导出聊天记录 (MD)")}</button>
+            <button id="drawer-group-clear-btn" class="wx-drawer-btn" type="button" ${group.messages.length === 0 ? "disabled" : ""}>${tHtml("清空群聊记录")}</button>
+            <button id="drawer-group-delete-btn" class="wx-drawer-btn danger" type="button">${tHtml("删除群聊")}</button>
+          </div>
+        </div>
+      </aside>
+    `;
+  }
+
+  if (!state.activeAccount) return "";
+  if (isExternalProviderId(state.activeAccount.providerId)) {
+    const ext = findExternalAgent(state, state.activeAccount);
+    if (!ext) return "";
+    const pinId = `ext:${ext.id}`;
+    return `
+      <aside class="wx-detail-drawer">
+        ${closeHeader}
+        <div class="wx-drawer-body">
+          <div class="wx-drawer-card">
+            <div class="wx-drawer-title-row">
+              <span class="wx-drawer-name">${escapeHtml(ext.name)}</span>
+              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "OpenAI API" : t("本地 CLI")}</span>
+            </div>
+            ${
+              ext.kind === "openai_api"
+                ? `<div class="wx-drawer-kv"><span>${tHtml("模型")}</span><strong>${escapeHtml(ext.model || "-")}</strong></div>
+                   <div class="wx-drawer-kv"><span>${tHtml("接口地址")}</span><strong>${escapeHtml(ext.baseUrl || "-")}</strong></div>`
+                : `<div class="wx-drawer-kv"><span>${tHtml("命令")}</span><strong>${escapeHtml(ext.command)}</strong></div>
+                   <div class="wx-drawer-kv"><span>${tHtml("工作目录")}</span><strong>${escapeHtml(ext.workdir || t("默认"))}</strong></div>`
+            }
+          </div>
+          <div class="wx-drawer-section-title">${tHtml("智能体操作")}</div>
+          <div class="wx-drawer-actions">
+            <button class="wx-drawer-btn" data-desktop-pin-id="${escapeHtml(pinId)}" type="button">${desktopPinnedIds.has(pinId) ? t("取消置顶") : t("置顶会话")}</button>
+            <button id="drawer-ext-edit-btn" class="wx-drawer-btn" type="button">${tHtml("编辑直连配置")}</button>
+            <button class="wx-drawer-btn" data-desktop-quick-action="external" type="button">${tHtml("管理全部 API / CLI")}</button>
+          </div>
+        </div>
+      </aside>
+    `;
+  }
+
+  const acc = findAccountRecord(state, state.activeAccount);
+  if (!acc) return "";
+  const prov = state.providers.find((p) => p.id === acc.providerId);
+  const quotaState = resolveQuotaState(acc);
+  const cookieExp = formatCookieExpiry(acc);
+  const poolSummary = resolveAccountPoolSummary(state, acc);
+  const drawerHealth = proxyHealthMap.get(proxyHealthKey(acc.providerId, acc.uuid));
+  const drawerProxyText = poolSummary
+    ? drawerHealth?.routeLabel
+      ? drawerHealth.routeLabel
+      : poolSummary.pinnedNodeName
+        ? t("池 · {0} · {1} (固定)", poolSummary.poolName, poolSummary.pinnedNodeName)
+        : t("池 · {0} (自动)", poolSummary.poolName)
+    : acc.proxyUrl || t("直连网络");
+  const drawerLocationId = hiveLocationFor(acc.providerId, acc.uuid);
+  const drawerProxyDisplay = drawerLocationId
+    ? `${drawerProxyText} · ${t("Lokasi: {0}", t(hiveLocationPreset(drawerLocationId).label))}`
+    : drawerProxyText;
+  const pinId = `acc:${acc.providerId}:${acc.uuid}`;
+  const lightweight = usesNativeDirectStage(acc);
+  const presence = resolveAccountPresence(state, acc);
+  const canToggleLightweight =
+    (acc.providerId === "hark" || acc.providerId === "muse") &&
+    (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
+
+  return `
+    <aside class="wx-detail-drawer">
+      ${closeHeader}
+      <div class="wx-drawer-body">
+        <div class="wx-drawer-card">
+          <div class="wx-drawer-title-row">
+            <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
+          </div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "xiaodou" || acc.providerId === "dot" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
+          ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
+        </div>
+
+        ${
+          acc.quotaDetail
+            ? `<div class="wx-drawer-section-title">${tHtml("额度与套餐")}</div>
+               <div class="wx-drawer-card">${renderQuotaDetailPanel(acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}</div>`
+            : acc.quotaText
+              ? `<div class="wx-drawer-section-title">${tHtml("可用额度")}</div>
+                 <div class="wx-drawer-card"><div class="wx-drawer-kv"><span>${tHtml("状态")}</span><strong title="${escapeHtml(tBackend(acc.quotaText))}">${escapeHtml(tBackend(acc.quotaText))}</strong></div></div>`
+              : ""
+        }
+
+        <div class="wx-drawer-section-title">${tHtml("网络与环境隔离")}</div>
+        <div class="wx-drawer-card">
+          <div class="wx-drawer-kv"><span>${tHtml("代理路由")}</span><strong title="${escapeHtml(drawerProxyDisplay)}">${escapeHtml(drawerProxyDisplay)}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("伪装时区")}</span><strong title="${escapeHtml(acc.timezone || t("跟随系统"))}">${escapeHtml(acc.timezone || t("跟随系统"))}</strong></div>
+        </div>
+
+        <div class="wx-drawer-section-title">${tHtml("快捷操作")}</div>
+        <div class="wx-drawer-actions">
+          <button class="wx-drawer-btn" data-desktop-pin-id="${escapeHtml(pinId)}" type="button">${desktopPinnedIds.has(pinId) ? t("取消置顶") : t("置顶该账号")}</button>
+          <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("编辑名称 / 代理 / Cookie")}</button>
+          ${
+            canToggleLightweight
+              ? `<button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${lightweight ? "1" : "0"}" type="button">${lightweight ? t("切换网页隔离模式") : t("切换轻量原生对话")}</button>`
+              : ""
+          }
+          ${
+            acc.providerId !== "cue" &&
+            (supportsAccountProxy(state.platform) || isMobilePlatform(state.platform))
+              ? `<button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-copy-cookie-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("复制 Cookie")}</button>`
+              : ""
+          }
+          <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("刷新账号页面")}</button>
+          <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-relogin-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("清理会话并重登")}</button>
+          ${
+            acc.providerId === "cue"
+              ? `<button id="cue-browser-login-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新授权登录")}</button>
+                 <button id="cue-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("粘贴 Token / Cookie")}</button>
+                 <button id="cue-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+              : ""
+          }
+          ${
+            acc.providerId === "xiaodou"
+              ? `<button id="xiaodou-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+              : ""
+          }
+          ${
+            acc.providerId === "dot"
+              ? `<button id="dot-browser-login-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新授权登录")}</button>
+                 <button id="dot-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("粘贴回调 / Token")}</button>
+                 <button id="dot-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+              : ""
+          }
+          <button class="wx-drawer-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button>
+        </div>
+      </div>
+    </aside>
+  `;
+}
+
+function renderWindowsCaptionControls(platform: ManagerSnapshot["platform"]): string {
+  if (platform !== "windows") return "";
+  return `
+    <div class="wx-win-controls">
+      <button id="win-minimize-btn" class="wx-win-btn" title="${tHtml("最小化")}" aria-label="${tHtml("最小化")}" type="button">${ICON_WIN_MIN}</button>
+      <button id="win-maximize-btn" class="wx-win-btn" title="${tHtml("最大化 / 还原")}" aria-label="${tHtml("最大化")}" type="button">${ICON_WIN_MAX}</button>
+      <button id="win-close-btn" class="wx-win-btn close" title="${tHtml("关闭")}" aria-label="${tHtml("关闭")}" type="button">${ICON_WIN_CLOSE}</button>
+    </div>
+  `;
+}
+
+function renderDesktopStageArea(
+  state: ManagerSnapshot,
+  provider: ProviderInfo,
+  isGroupsView: boolean
+): string {
+  const drawerOpen = canShowDesktopDrawer();
+  const activeAcc = !isGroupsView ? findAccountRecord(state, state.activeAccount) : undefined;
+  const activeExt = !isGroupsView ? findExternalAgent(state, state.activeAccount) : undefined;
+  const activeGroup = isGroupsView
+    ? (state.groupChats.find((g) => g.id === state.activeGroupId) ?? state.groupChats[0])
+    : undefined;
+  const isWebViewStage =
+    !isGroupsView &&
+    Boolean(activeAcc) &&
+    !usesNativeDirectStage(activeAcc) &&
+    !effectiveSwitchingKey(state) &&
+    state.conflicts.length === 0;
+  const winControls = renderWindowsCaptionControls(state.platform);
+
+  if (isWebViewStage && activeAcc) {
+    const prov = state.providers.find((p) => p.id === activeAcc.providerId) ?? provider;
+    const quotaState = resolveQuotaState(activeAcc);
+    const presence = resolveAccountPresence(state, activeAcc);
+    const poolSummary = resolveAccountPoolSummary(state, activeAcc);
+    const routeLabel = poolSummary
+      ? poolSummary.pinnedNodeName
+        ? t("代理池: {0} · {1}", poolSummary.poolName, poolSummary.pinnedNodeName)
+        : t("代理池: {0}", poolSummary.poolName)
+      : activeAcc.proxyUrl
+        ? t("独立代理")
+        : "";
+    const supportsLightweight =
+      (activeAcc.providerId === "hark" || activeAcc.providerId === "muse") &&
+      (activeAcc.authState === "authenticated" || Boolean(activeAcc.lightweightChat));
+    const modeHtml = supportsLightweight
+      ? `
+        <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
+          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话")}" type="button">${tHtml("⚡ 协议")}</button>
+          <span class="wx-mode-opt active">${tHtml("网页")}</span>
+        </div>
+      `
+      : `<span class="wx-stage-mode-pill webview">${tHtml("网页隔离")}</span>`;
+    return `
+      <main class="wx-stage wx-stage-webview">
+        <header class="wx-stage-header" data-wx-drag="1">
+          <div class="wx-stage-title-wrap" data-wx-drag="1">
+            ${renderDesktopPaneToggleGroup()}
+            <span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>
+            <span class="wx-stage-title">${escapeHtml(resolveAccountDisplayName(activeAcc, prov))}</span>
+            <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
+            ${modeHtml}
+            ${
+              presence.state === "limited"
+                ? `<button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(activeAcc.providerId)}" type="button" title="${tHtml("当前账号已达限额，点击智能切到有余量的账号")}">${tHtml("已限额{0} · 智能切号", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</button>`
+                : activeAcc.quotaText
+                  ? `<span class="wx-stage-quota-pill ${quotaState.status}">${escapeHtml(tBackend(activeAcc.quotaText))}</span>`
+                  : ""
+            }
+            ${routeLabel ? `<span class="wx-stage-route-pill">${escapeHtml(routeLabel)}</span>` : ""}
+          </div>
+          <div class="wx-stage-actions">
+            ${
+              presence.state === "offline"
+                ? `<button class="wx-hdr-btn icon-only danger" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-remove-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("移除该账号")}">${ICON_TRASH}</button>`
+                : ""
+            }
+            <button class="wx-hdr-btn icon-only" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-reload-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("刷新网页")}">${ICON_REFRESH}</button>
+            <button id="desktop-drawer-toggle-btn" class="wx-hdr-btn icon-only ${drawerOpen ? "active" : ""}" type="button" title="${drawerOpen ? t("收起详情面板") : t("展开详情面板")}">${ICON_MORE_DOTS}</button>
+            ${winControls}
+          </div>
+        </header>
+        <div class="wx-stage-split">
+          <div class="wx-webview-mount-hole"></div>
+          ${drawerOpen ? renderDesktopDetailDrawer(state, provider, false) : ""}
+        </div>
+      </main>
+    `;
+  }
+
+  const hasTarget = isGroupsView ? Boolean(activeGroup) : Boolean(activeAcc || activeExt);
+  const stageBodyHtml = isGroupsView ? renderGroupRightStage(state) : renderRightStage(state, provider);
+  const hasTopHeader =
+    stageBodyHtml.includes("wx-direct-header") || stageBodyHtml.includes("wx-group-header");
+  return `
+    <main class="wx-stage">
+      <div class="wx-stage-split">
+        <div class="wx-stage-primary">
+          ${hasTopHeader ? "" : `<div class="wx-stage-drag-bar" data-wx-drag="1">${renderDesktopPaneToggleGroup()}</div>`}
+          ${stageBodyHtml}
+          ${winControls}
+          ${
+            hasTarget && state.conflicts.length === 0
+              ? `<button id="desktop-drawer-toggle-btn" class="wx-drawer-corner-btn ${drawerOpen ? "active" : ""}" type="button" title="${drawerOpen ? t("收起详情面板") : t("展开详情面板")}">${ICON_MORE_DOTS}</button>`
+              : ""
+          }
+        </div>
+        ${drawerOpen && hasTarget && state.conflicts.length === 0 ? renderDesktopDetailDrawer(state, provider, isGroupsView) : ""}
+      </div>
+    </main>
+  `;
+}
+
+function isSameKey(a: AccountKey | null, b: AccountRecord): boolean {
+  return Boolean(a && a.providerId === b.providerId && a.uuid === b.uuid);
+}
+
+function sameAccountKey(a: AccountKey, b: AccountKey): boolean {
+  return a.providerId === b.providerId && a.uuid === b.uuid;
+}
+
+function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): boolean {
+  return platform === "android" || platform === "ios";
+}
+
+function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
+  if (!state) return;
+  if (state.activeGroupId) {
+    viewMode = "groups";
+  } else if (state.activeAccount || state.switchingAccount) {
+    viewMode = "provider";
+  }
+}
+
+function findAccountPageError(
+  state: ManagerSnapshot | null,
+  key: AccountKey
+): string | null {
+  if (!state?.accountErrors) return null;
+  const hit = state.accountErrors.find(
+    (e) => e.providerId === key.providerId && e.uuid === key.uuid
+  );
+  return hit && hit.message.trim() ? hit.message.trim() : null;
+}
+
+function isAccountGroupEligible(state: ManagerSnapshot, acc: AccountRecord): boolean {
+  const provider = state.providers.find((p) => p.id === acc.providerId);
+  if (!provider || !provider.enabled) return false;
+  if (acc.authState !== "authenticated") return false;
+  if (typeof acc.cookieExpiresAtMs === "number" && acc.cookieExpiresAtMs <= Date.now()) {
+    return false;
+  }
+  if (findAccountPageError(state, acc)) return false;
+  return true;
+}
+
+function formatShortTime(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatChatDividerTime(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  const timeStr = formatShortTime(ms);
+  const sameYear = d.getFullYear() === now.getFullYear();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
+  if (diffDays === 0) return timeStr;
+  if (diffDays === 1) return t("昨天 {0}", timeStr);
+  // GEN-23 (audit C1): the translated format strings rendered numeric
+  // dates ("12/3/2024 05:26") in group chat while Messages uses month
+  // names ("12 Des"). One formatter now: Intl with the app language,
+  // short month name, year only when it differs.
+  const datePart = new Intl.DateTimeFormat(getLanguage(), {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" as const }),
+  }).format(d);
+  // GEN-26 (audit C1): older dividers are the date alone ("3 Des"),
+  // matching the list surfaces — year/time stay off the pill.
+  return datePart;
+}
+
+function shouldShowChatTimeDivider(prevMs: number | null, currMs: number): boolean {
+  if (prevMs === null) return true;
+  if (currMs - prevMs >= 5 * 60 * 1000) return true;
+  const p = new Date(prevMs);
+  const c = new Date(currMs);
+  return (
+    p.getFullYear() !== c.getFullYear() ||
+    p.getMonth() !== c.getMonth() ||
+    p.getDate() !== c.getDate()
+  );
+}
+
+function renderUserAvatarHtml(): string {
+  return `<div class="chat-user-avatar" aria-hidden="true">${ICON_ME}</div>`;
+}
+
+function groupHasNeedsAuth(group: GroupChatRecord): boolean {
+  return group.messages.some((m) => m.status === "needs_auth");
+}
+
+function isExternalProviderId(providerId: ProviderId): boolean {
+  return providerId === "api" || providerId === "cli";
+}
+
+function findAccountRecord(state: ManagerSnapshot, key: AccountKey | null): AccountRecord | undefined {
+  if (!key || isExternalProviderId(key.providerId)) return undefined;
+  return state.accounts.find((a) => a.providerId === key.providerId && a.uuid === key.uuid);
+}
+
+function findExternalAgent(state: ManagerSnapshot, key: AccountKey | null): ExternalAgentRecord | undefined {
+  if (!key || !isExternalProviderId(key.providerId)) return undefined;
+  return (state.externalAgents ?? []).find((e) => e.id === key.uuid);
+}
+
+function resolveMemberMeta(
+  state: ManagerSnapshot,
+  key: AccountKey
+): {
+  key: AccountKey;
+  isExternal: boolean;
+  acc?: AccountRecord;
+  ext?: ExternalAgentRecord;
+  alias: string;
+  providerShort: string;
+  loggedOut: boolean;
+  pageError: string | null;
+  warm: boolean;
+} {
+  if (isExternalProviderId(key.providerId)) {
+    const ext = findExternalAgent(state, key);
+    return {
+      key,
+      isExternal: true,
+      ext,
+      alias: ext?.name ?? key.uuid.slice(0, 6),
+      providerShort: key.providerId === "api" ? "API" : "CLI",
+      loggedOut: !ext,
+      pageError: null,
+      warm: Boolean(ext),
+    };
+  }
+  const acc = findAccountRecord(state, key);
+  const pInfo = state.providers.find((p) => p.id === key.providerId);
+  const loggedOut = !acc || acc.authState === "logged_out";
+  return {
+    key,
+    isExternal: false,
+    acc,
+    alias: acc?.alias ?? key.uuid.slice(0, 6),
+    providerShort: pInfo?.shortName ?? key.providerId.toUpperCase(),
+    loggedOut,
+    pageError: loggedOut ? null : findAccountPageError(state, key),
+    warm: state.warmAccounts.some((w) => sameAccountKey(w, key)),
+  };
+}
+
+function resolveMemberCategory(
+  state: ManagerSnapshot,
+  key: AccountKey
+): { id: string; label: string } {
+  if (key.providerId === "api") {
+    return { id: "api", label: "OpenAI API" };
+  }
+  if (key.providerId === "cli") {
+    return { id: "cli", label: t("本地 CLI") };
+  }
+  const pInfo = state.providers.find((p) => p.id === key.providerId);
+  return {
+    id: pInfo?.id ?? key.providerId,
+    label: pInfo?.shortName ?? key.providerId.toUpperCase(),
+  };
+}
+
+function groupByMemberCategory<T extends { key: AccountKey }>(
+  state: ManagerSnapshot,
+  items: T[]
+): Array<{ id: string; label: string; items: T[] }> {
+  const buckets = new Map<string, { id: string; label: string; items: T[] }>();
+  for (const item of items) {
+    const cat = resolveMemberCategory(state, item.key);
+    let bucket = buckets.get(cat.id);
+    if (!bucket) {
+      bucket = { ...cat, items: [] };
+      buckets.set(cat.id, bucket);
+    }
+    bucket.items.push(item);
+  }
+  const orderedIds: string[] = [
+    ...state.providers.map((p) => p.id),
+    "api",
+    "cli",
+  ];
+  const result: Array<{ id: string; label: string; items: T[] }> = [];
+  for (const id of orderedIds) {
+    const b = buckets.get(id);
+    if (b && b.items.length > 0) {
+      result.push(b);
+      buckets.delete(id);
+    }
+  }
+  for (const b of buckets.values()) {
+    if (b.items.length > 0) {
+      result.push(b);
+    }
+  }
+  return result;
+}
+
+function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMessage): string {
+  if (msg.sender && isExternalProviderId(msg.sender.providerId)) {
+    return findExternalAgent(state, msg.sender)?.name || msg.senderName;
+  }
+  const acc = findAccountRecord(state, msg.sender);
+  return acc?.alias || msg.senderName;
+}
+
+function resolveAccountAvatarUrl(
+  acc?: { providerId?: string; avatarUrl?: string | null } | null
+): string | undefined {
+  // Note (gen-27, fold-in #3): a manually set Foto Akun is NOT
+  // resolved here on purpose — the v16 paint pass overlays it inside
+  // the hexagon face on every row/header surface, and short-
+  // circuiting here would bypass the hex frame. The manual photo
+  // therefore always wins visually, while auto-capture (the value
+  // returned here) is restricted at the source (probe) instead.
+  if (acc?.avatarUrl) return acc.avatarUrl;
+  if (acc?.providerId === "dot") return "/logos/dot.png";
+  return undefined;
+}
+
+function renderMemberAvatarNode(
+  _state: ManagerSnapshot,
+  acc: AccountRecord | undefined,
+  fallbackName: string,
+  extraClass = "",
+  externalKind?: ExternalAgentKind
+): string {
+  if (externalKind) {
+    const extCls = externalKind === "openai_api" ? "ext-api" : "ext-cli";
+    const badge = externalKind === "openai_api" ? "API" : "CLI";
+    return `<div class="avatar ${extCls} ${escapeHtml(extraClass)}">${badge}</div>`;
+  }
+  const avUrl = resolveAccountAvatarUrl(acc);
+  if (avUrl) {
+    return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`;
+  }
+  if (acc) {
+    // GEN-21: account-backed member/stage avatars get the same
+    // procedural plush blob as the hex faces (identity colour body).
+    // Foto Akun still wins: the paint pass covers this box's
+    // children (svg included) whenever an entry exists.
+    // GEN-24 (HDL 1.2 K4): the blob is a bee now — same identity
+    // colour body, status face (sleepy when signed out).
+    const c = hiveAccountColor(acc);
+    const face: HiveBeeFace = acc.authState === "logged_out" ? "sleepy" : "neutral";
+    return `<div class="avatar hive-blob-avatar ${escapeHtml(extraClass)}">${hiveBeeSvg(acc.uuid, c, face, { antennae: false })}</div>`;
+  }
+  const cls = "custom";
+  const initial = Array.from(fallbackName.trim())[0]?.toUpperCase() || "#";
+  return `<div class="avatar ${cls} ${escapeHtml(extraClass)}">${escapeHtml(initial)}</div>`;
+}
+
+function effectiveSwitchingKey(state: ManagerSnapshot): AccountKey | null {
+  return state.switchingAccount ?? optimisticSwitching;
+}
+
+function renderProviderLogo(provider: ProviderInfo, extraClass = ""): string {
+  const cfg = PROVIDER_LOGOS[provider.id];
+  if (cfg) {
+    const cls = `${extraClass} ${cfg.fullBleed ? "full-bleed" : ""} ${cfg.monoDark ? "mono-dark-logo" : ""}`.trim();
+    return `<img src="${cfg.src}" alt="${escapeHtml(provider.shortName)}" class="${cls}" draggable="false" />`;
+  }
+  const initial = Array.from(provider.shortName.trim())[0]?.toUpperCase() || "A";
+  const color = provider.isCustom ? customProviderBadgeColor(provider.id) : "";
+  const styleAttr = color ? ` style="background:${color};color:#fff"` : "";
+  return `<span class="group-provider-tag ${escapeHtml(extraClass)}"${styleAttr}>${escapeHtml(initial)}</span>`;
+}
+
+function renderCategoryIcon(
+  state: ManagerSnapshot,
+  cat: { id: string; label: string }
+): string {
+  if (cat.id === "api") {
+    return `<span class="cat-ext-icon ext-api" aria-hidden="true">API</span>`;
+  }
+  if (cat.id === "cli") {
+    return `<span class="cat-ext-icon ext-cli" aria-hidden="true">&gt;_</span>`;
+  }
+  const provider = state.providers.find((p) => p.id === cat.id);
+  if (provider) {
+    return renderProviderLogo(provider, "cat-logo-img");
+  }
+  const initial = Array.from(cat.label.trim())[0]?.toUpperCase() || "A";
+  return `<span class="group-provider-tag">${escapeHtml(initial)}</span>`;
+}
+
+function computeAvatarText(acc: AccountRecord): string {
+  if (acc.autoAlias) {
+    return "@";
+  }
+  const clean = acc.alias.trim();
+  const first = Array.from(clean)[0];
+  return first ? first.toUpperCase() : "#";
+}
+
+function splitQuotaValue(raw: string): { main: string; note: string | null } {
+  const m = raw.trim().match(/^(.*?)\s*[（(]([^）)]+)[）)]\s*$/);
+  if (m && m[1].trim()) {
+    return { main: m[1].trim(), note: m[2].trim() };
+  }
+  return { main: raw.trim(), note: null };
+}
+
+type QuotaStatus = "normal" | "extra" | "low" | "critical";
+
+function resolveQuotaState(acc: AccountRecord): {
+  status: QuotaStatus;
+  label: string;
+  extraDepleted: boolean;
+} {
+  if (acc.quotaDetail) {
+    const d = acc.quotaDetail;
+    const planUsed = d.planUsedPercent;
+    const planVal = d.planValue || "";
+    const planDepleted =
+      (planUsed !== null && planUsed >= 100) ||
+      planVal.includes("用尽") ||
+      planVal.includes("DEPLETED");
+    const planLow =
+      !planDepleted &&
+      ((planUsed !== null && planUsed >= 85) ||
+        planVal.includes("偏低") ||
+        planVal.includes("LOW"));
+    const hasExtra = Boolean(
+      d.extraLabel || d.extraValue || d.extraUsedPercent !== null
+    );
+    const extraUsed = d.extraUsedPercent;
+    const extraVal = d.extraValue || "";
+    const extraDepleted =
+      hasExtra &&
+      ((extraUsed !== null && extraUsed >= 100) ||
+        extraVal.includes("用尽") ||
+        extraVal.includes("耗尽") ||
+        extraVal.includes("DEPLETED") ||
+        /剩余\s*0(\s|个|口|$)/.test(extraVal));
+    const extraLow =
+      hasExtra &&
+      !extraDepleted &&
+      ((extraUsed !== null && extraUsed >= 85) ||
+        extraVal.includes("偏低") ||
+        extraVal.includes("LOW"));
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+
+    if (extraIsCap) {
+      if (planDepleted) {
+        return {
+          status: "critical",
+          label: /5小时|5h/i.test(d.planLabel) ? t("已限额") : t("日满"),
+          extraDepleted,
+        };
+      }
+      if (extraDepleted) {
+        return {
+          status: "critical",
+          label: d.extraLabel && /周|weekly/i.test(d.extraLabel) ? t("周满") : t("月满"),
+          extraDepleted,
+        };
+      }
+      if (planLow || extraLow) {
+        return { status: "low", label: t("偏低"), extraDepleted };
+      }
+      return { status: "normal", label: "", extraDepleted };
+    }
+
+    if (planDepleted) {
+      if (!hasExtra || extraDepleted) {
+        return { status: "critical", label: t("用尽"), extraDepleted };
+      }
+      if (extraLow) {
+        return { status: "low", label: t("偏低"), extraDepleted };
+      }
+      return { status: "extra", label: t("用额外"), extraDepleted };
+    }
+    if (planLow) {
+      if (!hasExtra || extraDepleted) {
+        return { status: "low", label: t("偏低"), extraDepleted };
+      }
+      return { status: "normal", label: "", extraDepleted };
+    }
+    return { status: "normal", label: "", extraDepleted };
+  }
+
+  if (acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽"))) {
+    return { status: "critical", label: t("用尽"), extraDepleted: false };
+  }
+  if (
+    (typeof acc.quotaPercent === "number" && acc.quotaPercent <= 15) ||
+    Boolean(acc.quotaText?.includes("偏低"))
+  ) {
+    return { status: "low", label: t("偏低"), extraDepleted: false };
+  }
+  return { status: "normal", label: "", extraDepleted: false };
+}
+
+function scoreAccountAvailability(
+  acc: AccountRecord,
+  pageError?: string | null
+): {
+  tier: number;
+  score: number;
+  available: boolean;
+} {
+  if (acc.authState === "logged_out" || pageError) {
+    return { tier: 0, score: -1, available: false };
+  }
+  const q = resolveQuotaState(acc);
+  if (q.status === "critical") {
+    return { tier: 1, score: 0, available: false };
+  }
+  const d = acc.quotaDetail;
+  if (d) {
+    if (d.planUsedPercent === null && /无限|UNLIMITED/i.test(d.planValue)) {
+      return { tier: 6, score: 100, available: true };
+    }
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    if (q.status === "extra") {
+      const extraRem =
+        typeof d.extraUsedPercent === "number" ? Math.max(0, 100 - d.extraUsedPercent) : 50;
+      return { tier: 2, score: 200 + extraRem, available: true };
+    }
+    let rem =
+      typeof d.planUsedPercent === "number"
+        ? Math.max(0, 100 - d.planUsedPercent)
+        : typeof acc.quotaPercent === "number"
+          ? acc.quotaPercent
+          : 50;
+    if (extraIsCap && typeof d.extraUsedPercent === "number") {
+      rem = Math.min(rem, Math.max(0, 100 - d.extraUsedPercent));
+    }
+    return { tier: q.status === "low" ? 3 : 5, score: rem, available: true };
+  }
+  if (typeof acc.quotaPercent === "number") {
+    return { tier: q.status === "low" ? 3 : 5, score: acc.quotaPercent, available: true };
+  }
+  if (acc.authState === "authenticated") {
+    return { tier: 4, score: 50, available: true };
+  }
+  return { tier: 2, score: 50, available: true };
+}
+
+function compareAccountAvailability(
+  a: AccountRecord,
+  b: AccountRecord,
+  state?: ManagerSnapshot | null
+): number {
+  const sa = scoreAccountAvailability(a, state ? findAccountPageError(state, a) : null);
+  const sb = scoreAccountAvailability(b, state ? findAccountPageError(state, b) : null);
+  if (sb.tier !== sa.tier) return sb.tier - sa.tier;
+  return sb.score - sa.score;
+}
+
+function formatShortResetText(raw: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean) return "";
+  const m = clean.match(/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*$/);
+  if (m && m[1]) {
+    const inner = m[1].trim();
+    const zhReset = inner.endsWith("重置") ? inner : t("{0}重置", inner);
+    return tBackend(zhReset);
+  }
+  return tBackend(clean);
+}
+
+function formatShortExtraText(
+  detail: QuotaDetail,
+  extraDepleted: boolean
+): string | null {
+  if (
+    !detail.extraLabel &&
+    !detail.extraValue &&
+    detail.extraUsedPercent === null
+  ) {
+    return null;
+  }
+  const prefix =
+    detail.extraLabel && /月|monthly/i.test(detail.extraLabel)
+      ? t("月")
+      : detail.extraLabel && /周|weekly/i.test(detail.extraLabel)
+        ? t("周")
+        : t("额外");
+  if (extraDepleted) {
+    return t("{0} 100% · 已耗尽", prefix);
+  }
+  const parsed = splitQuotaValue(detail.extraValue ?? "");
+  const pctPart =
+    typeof detail.extraUsedPercent === "number"
+      ? `${detail.extraUsedPercent}%`
+      : tBackend(parsed.main.replace(/^已使用\s*/, "").trim());
+  const rawNote = parsed.note
+    ? parsed.note
+        .replace(/个?口令$/, "")
+        .replace(/\s*tokens?$/i, "")
+        .trim()
+    : "";
+  const remMatch = rawNote.match(/^剩余\s*(.+)$/);
+  const notePart = remMatch ? t("余 {0}", remMatch[1].trim()) : tBackend(rawNote);
+  if (pctPart && notePart) {
+    return `${prefix} ${pctPart} · ${notePart}`;
+  }
+  if (notePart) {
+    return `${prefix} · ${notePart}`;
+  }
+  if (pctPart) {
+    return `${prefix} ${pctPart}`;
+  }
+  return detail.extraLabel ? tBackend(detail.extraLabel) : t("额外额度");
+}
+
+type CookieExpiryTone = "normal" | "warn" | "critical" | "expired" | "session";
+
+interface CookieExpiryDisplay {
+  tone: CookieExpiryTone;
+  shortText: string;
+  detailText: string;
+  tooltip: string;
+}
+
+function formatLocalDateTime(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatCookieExpiry(acc: AccountRecord): CookieExpiryDisplay | null {
+  if (acc.authState === "logged_out") return null;
+
+  if (typeof acc.cookieExpiresAtMs === "number") {
+    const diffMs = acc.cookieExpiresAtMs - Date.now();
+    const absStr = formatLocalDateTime(acc.cookieExpiresAtMs);
+    if (diffMs <= 0) {
+      return {
+        tone: "expired",
+        shortText: t("Cookie 已过期"),
+        detailText: t("Cookie 已于 {0} 过期（需重新登录或刷新）", absStr),
+        tooltip: t("Cookie 过期时间：{0}", absStr),
+      };
+    }
+
+    const days = Math.floor(diffMs / 86_400_000);
+    const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
+    const mins = Math.max(1, Math.floor((diffMs % 3_600_000) / 60_000));
+
+    const shortText =
+      days >= 365
+        ? t("Cookie 约 {0} 年", (days / 365).toFixed(1).replace(/\.0$/, ""))
+        : days >= 1
+          ? t("Cookie 剩 {0} 天", days)
+          : hours >= 1
+            ? t("Cookie 剩 {0} 小时", hours)
+            : t("Cookie 剩 {0} 分钟", mins);
+
+    const fullRem =
+      days >= 1 && hours > 0
+        ? t("{0} 天 {1} 小时", days, hours)
+        : days >= 1
+          ? t("{0} 天", days)
+          : hours >= 1
+            ? t("{0} 小时 {1} 分钟", hours, mins)
+            : t("{0} 分钟", mins);
+
+    const tone: CookieExpiryTone =
+      diffMs <= 24 * 3_600_000
+        ? "critical"
+        : diffMs <= 7 * 86_400_000
+          ? "warn"
+          : "normal";
+
+    return {
+      tone,
+      shortText,
+      detailText: t("Cookie 有效期至 {0}（剩余 {1}）", absStr, fullRem),
+      tooltip: t("Cookie 有效期至 {0}", absStr),
+    };
+  }
+
+  if (acc.cookieSessionOnly) {
+    return {
+      tone: "session",
+      shortText: t("仅本次会话有效"),
+      detailText: t("会话级 Cookie（关闭应用后可能需重新登录）"),
+      tooltip: t("浏览器会话级 Cookie，未设置固定过期时间"),
+    };
+  }
+
+  return null;
+}
+
+function renderQuotaDetailPanel(
+  detail: QuotaDetail,
+  status: QuotaStatus,
+  extraDepleted: boolean,
+  prominent = false
+): string {
+  // Hive (E1): panel detail menampilkan SISA kuota (remaining), bukan terpakai.
+  const remainingPct =
+    typeof detail.planUsedPercent === "number"
+      ? Math.max(0, Math.min(100, 100 - detail.planUsedPercent))
+      : null;
+  const shortVal =
+    remainingPct !== null
+      ? t("剩余额度 {0}%", remainingPct)
+      : tBackend(splitQuotaValue(detail.planValue).main);
+  const clamped = remainingPct;
+  const barHtml =
+    clamped !== null
+      ? `<div class="quota-bar-track ${status}"><div class="quota-bar-fill ${status} ${clamped > 0 ? "has-fill" : ""}" style="width:${clamped}%"></div></div>`
+      : `<div class="quota-compact-spacer"></div>`;
+
+  const rawReset = tBackend(detail.planSubtext ?? "");
+  const shortReset = formatShortResetText(detail.planSubtext ?? null);
+  const shortExtra = formatShortExtraText(detail, extraDepleted);
+  const fullExtraTitle = [
+    detail.extraLabel ? tBackend(detail.extraLabel) : "",
+    detail.extraValue ? tBackend(detail.extraValue) : "",
+    detail.extraSubtext ? tBackend(detail.extraSubtext) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const metaHtml =
+    shortReset || shortExtra
+      ? `
+        <div class="quota-compact-meta">
+          <span class="quota-sub-text" title="${escapeHtml(rawReset)}">${escapeHtml(shortReset)}</span>
+          ${shortExtra ? `<span class="quota-extra-pill ${status}" title="${escapeHtml(fullExtraTitle)}">${escapeHtml(shortExtra)}</span>` : ""}
+        </div>
+      `
+      : "";
+
+  const prominentHtml =
+    prominent && remainingPct !== null
+      ? `
+      <div class="quota-card-head">
+        <span class="quota-big-pct st-${status === "low" ? "low" : status === "critical" ? "used_up" : "healthy"}">${remainingPct}%</span>
+        <span class="quota-big-label">${tHtml("剩余额度")}</span>
+        <span class="quota-status-label st-${status === "low" ? "low" : status === "critical" ? "used_up" : "healthy"}">${escapeHtml(status === "low" ? t("额度偏低") : status === "critical" ? t("已限额") : status === "extra" ? t("用额外") : t("在线可用"))}</span>
+      </div>
+    `
+      : "";
+
+  return `
+    ${prominentHtml}
+    <div class="quota-compact-main">
+      <span class="quota-plan-label ${status}">${escapeHtml(tBackend(detail.planLabel))}</span>
+      ${barHtml}
+      <span class="quota-val ${status}">${escapeHtml(shortVal)}</span>
+    </div>
+    ${metaHtml}
+  `;
+}
+
+function saveChatMessageScrollPositions(): void {
+  document.querySelectorAll<HTMLElement>(".group-messages[data-chat-scroll-key]").forEach((msgEl) => {
+    const key = msgEl.dataset.chatScrollKey;
+    if (!key || msgEl.clientHeight <= 0) return;
+    const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 64;
+    // gen22: capture the anchor message (first at least partially
+    // visible) so restore can pin IT to the same viewport offset
+    // instead of trusting an absolute pixel value.
+    let anchorId: string | null = null;
+    let anchorOffset = 0;
+    if (!atBottom) {
+      const cRect = msgEl.getBoundingClientRect();
+      const msgs = msgEl.querySelectorAll<HTMLElement>(".group-msg[data-msg-id]");
+      for (const m of Array.from(msgs)) {
+        const r = m.getBoundingClientRect();
+        if (r.bottom > cRect.top + 1) {
+          anchorId = m.dataset.msgId ?? null;
+          anchorOffset = r.top - cRect.top;
+          break;
+        }
+      }
+    }
+    chatScrollStates[key] = {
+      scrollTop: msgEl.scrollTop,
+      atBottom,
+      anchorId,
+      anchorOffset,
+    };
+  });
+}
+
+// gen22: shift scrollTop so the saved anchor message sits at exactly
+// the viewport offset it had when the state was saved. No-op when the
+// anchor is gone (topic switched / message deleted) — the caller has
+// already applied the absolute scrollTop as a fallback.
+function applyChatScrollAnchor(msgEl: HTMLElement, saved: ChatScrollState): void {
+  if (!saved.anchorId) return;
+  const anchor = msgEl.querySelector<HTMLElement>(
+    `.group-msg[data-msg-id="${CSS.escape(saved.anchorId)}"]`
+  );
+  if (!anchor) return;
+  const cRect = msgEl.getBoundingClientRect();
+  const r = anchor.getBoundingClientRect();
+  const delta = r.top - cRect.top - (saved.anchorOffset ?? 0);
+  if (delta !== 0) {
+    msgEl.scrollTop = msgEl.scrollTop + delta;
+  }
+}
+
+function restoreChatMessageScrollPositions(): void {
+  document.querySelectorAll<HTMLElement>(".group-messages[data-chat-scroll-key]").forEach((msgEl) => {
+    const key = msgEl.dataset.chatScrollKey;
+    if (!key) return;
+    const saved = chatScrollStates[key];
+    const forceBottom = forceChatScrollBottomKeys.has(key);
+    if (forceBottom || !saved || saved.atBottom) {
+      msgEl.scrollTop = msgEl.scrollHeight;
+      if (msgEl.clientHeight > 0) {
+        // gen22: keep the bottom pin through late layout growth
+        // (webfont swap can add hundreds of px after this restore).
+        // Deferred re-pins run only while scrollTop is untouched
+        // since our set — a user scroll away from the bottom wins.
+        let pinTop = msgEl.scrollTop;
+        const repin = () => {
+          if (!msgEl.isConnected) return;
+          if (Math.abs(msgEl.scrollTop - pinTop) > 1) return;
+          msgEl.scrollTop = msgEl.scrollHeight;
+          pinTop = msgEl.scrollTop;
+        };
+        requestAnimationFrame(repin);
+        window.setTimeout(repin, 220);
+      }
+      if (forceBottom && msgEl.clientHeight > 0) {
+        forceChatScrollBottomKeys.delete(key);
+      }
+      if (msgEl.clientHeight > 0) {
+        chatScrollStates[key] = {
+          scrollTop: msgEl.scrollTop,
+          atBottom: true,
+          anchorId: null,
+          anchorOffset: 0,
+        };
+      }
+    } else {
+      // gen22: bottom is ONLY for the at-bottom / forced cases above.
+      // A mid-history reader keeps their place: absolute value first,
+      // then the anchor correction, then one deferred anchor pass on
+      // the next frame to absorb layout growth (webfont swap, image
+      // loads) that lands after this synchronous restore. The deferred
+      // pass skips if the user has scrolled in the meantime.
+      msgEl.scrollTop = saved.scrollTop;
+      applyChatScrollAnchor(msgEl, saved);
+      if (saved.anchorId) {
+        // Deferred passes: the next frame absorbs immediate reflow,
+        // a ~220ms pass absorbs the slower webfont swap (Inter loads
+        // after first paint and changes every line height). Each pass
+        // runs only while scrollTop is still exactly where the last
+        // pass left it — if the user scrolled, the place is theirs.
+        let appliedTop = msgEl.scrollTop;
+        const deferredAnchor = () => {
+          if (!msgEl.isConnected) return;
+          if (Math.abs(msgEl.scrollTop - appliedTop) > 1) return;
+          applyChatScrollAnchor(msgEl, saved);
+          appliedTop = msgEl.scrollTop;
+        };
+        requestAnimationFrame(deferredAnchor);
+        window.setTimeout(deferredAnchor, 220);
+      }
+    }
+  });
+  if (pendingScrollMessageId) {
+    const targetId = pendingScrollMessageId;
+    const hitEl = document.querySelector<HTMLElement>(`.group-msg[data-msg-id="${CSS.escape(targetId)}"]`);
+    if (hitEl) {
+      pendingScrollMessageId = null;
+      hitEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      hitEl.classList.add("is-search-hit");
+      window.setTimeout(() => {
+        hitEl.classList.remove("is-search-hit");
+      }, 2200);
+    }
+  }
+}
+
+function saveScrollPosition(): void {
+  if (!snapshot) return;
+  const listEl = document.querySelector<HTMLElement>(".account-list");
+  if (listEl) {
+    if (viewMode === "groups") {
+      lastGroupListScroll = listEl.scrollTop;
+    } else {
+      scrollOffsets[snapshot.selectedProviderId] = listEl.scrollTop;
+    }
+  }
+  const mobileScrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
+  if (mobileScrollEl) {
+    scrollOffsets[`mobile:${mobileTab}`] = mobileScrollEl.scrollTop;
+  }
+  const desktopScrollEl = document.querySelector<HTMLElement>(".wx-list-scroll");
+  if (desktopScrollEl) {
+    scrollOffsets[`desktop:${desktopTab}`] = desktopScrollEl.scrollTop;
+  }
+  const chatFilterBarEl = document.querySelector<HTMLElement>(".wx-chat-filter-bar");
+  if (chatFilterBarEl) {
+    lastChatFilterBarScrollLeft = chatFilterBarEl.scrollLeft;
+  }
+  saveChatMessageScrollPositions();
+  const modalOverlayEl = document.querySelector<HTMLElement>(".inline-modal");
+  if (modalOverlayEl) {
+    modalOverlayScrollTop = modalOverlayEl.scrollTop;
+  }
+  const pickerEl = document.querySelector<HTMLElement>(".group-member-picker");
+  if (pickerEl) {
+    groupMemberPickerScrollTop = pickerEl.scrollTop;
+  }
+  const modalCardEl = document.querySelector<HTMLElement>(".modal-card");
+  if (modalCardEl) {
+    modalCardScrollTop = modalCardEl.scrollTop;
+  }
+}
+
+function restoreScrollPosition(): void {
+  if (!snapshot) return;
+  suppressQuotaScrollHideUntil = Date.now() + 180;
+  const listEl = document.querySelector<HTMLElement>(".account-list");
+  if (listEl) {
+    listEl.scrollTop =
+      viewMode === "groups"
+        ? lastGroupListScroll
+        : (scrollOffsets[snapshot.selectedProviderId] ?? 0);
+  }
+  const mobileScrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
+  if (mobileScrollEl) {
+    mobileScrollEl.scrollTop = scrollOffsets[`mobile:${mobileTab}`] ?? 0;
+    /* GEN-29 (B4): the tab header casts a shadow only once its list
+       has actually scrolled — listener attached once per element. */
+    if (!mobileScrollEl.dataset.hiveShadowHook) {
+      mobileScrollEl.dataset.hiveShadowHook = "1";
+      mobileScrollEl.addEventListener(
+        "scroll",
+        () => {
+          mobileScrollEl
+            .closest(".mobile-shell")
+            ?.classList.toggle("hive-scrolled", mobileScrollEl.scrollTop > 8);
+        },
+        { passive: true }
+      );
+    }
+    mobileScrollEl
+      .closest(".mobile-shell")
+      ?.classList.toggle("hive-scrolled", mobileScrollEl.scrollTop > 8);
+  }
+  const desktopScrollEl = document.querySelector<HTMLElement>(".wx-list-scroll");
+  if (desktopScrollEl) {
+    desktopScrollEl.scrollTop = scrollOffsets[`desktop:${desktopTab}`] ?? 0;
+  }
+  const chatFilterBarEl = document.querySelector<HTMLElement>(".wx-chat-filter-bar");
+  if (chatFilterBarEl) {
+    chatFilterBarEl.scrollLeft = lastChatFilterBarScrollLeft;
+  }
+  restoreChatMessageScrollPositions();
+  if (modal.kind !== "none") {
+    const modalOverlayEl = document.querySelector<HTMLElement>(".inline-modal");
+    if (modalOverlayEl) {
+      modalOverlayEl.scrollTop = modalOverlayScrollTop;
+    }
+    const pickerEl = document.querySelector<HTMLElement>(".group-member-picker");
+    if (pickerEl) {
+      pickerEl.scrollTop = groupMemberPickerScrollTop;
+    }
+    const modalCardEl = document.querySelector<HTMLElement>(".modal-card");
+    if (modalCardEl) {
+      modalCardEl.scrollTop = modalCardScrollTop;
+    }
+  }
+}
+
+function rerenderPreservingScroll(): void {
+  saveScrollPosition();
+  render();
+  restoreScrollPosition();
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
+}
+
+function formatProgressSummary(evt: UpdateProgressEvent): string {
+  if (evt.stage === "verifying") return t("校验中");
+  if (evt.stage === "installing") return t("正在替换");
+  if (evt.stage === "ready") return t("完成");
+  if (evt.stage === "needs_permission") return t("待授权");
+  const pct = typeof evt.percent === "number" ? `${evt.percent}%` : "";
+  const transferred = evt.total
+    ? `${formatBytes(evt.downloaded)} / ${formatBytes(evt.total)}`
+    : evt.downloaded > 0
+      ? formatBytes(evt.downloaded)
+      : "";
+  if (pct && transferred) return `${pct} · ${transferred}`;
+  return pct || transferred;
+}
+
+async function runCheckForUpdates(silent: boolean): Promise<void> {
+  if (updateState.checking || updateState.installing) return;
+  updateState.checking = true;
+  if (!silent) {
+    updateState.error = null;
+    updateState.outcomeStatus = null;
+    updateState.outcomeMessage = null;
+    if (modal.kind === "update") {
+      rerenderPreservingScroll();
+    }
+  }
+  try {
+    const res = await invoke<UpdateCheckResult>("check_for_updates");
+    updateState.result = res;
+    updateState.error = null;
+    updateState.lastCheckedAt = Date.now();
+    updateState.lastFailedAt = 0;
+  } catch (err) {
+    updateState.lastFailedAt = Date.now();
+    if (!silent) {
+      updateState.error = String(err);
+    }
+  } finally {
+    updateState.checking = false;
+    if (!silent || updateState.result?.hasUpdate || modal.kind === "update") {
+      rerenderPreservingScroll();
+    }
+  }
+}
+
+async function maybeAutoCheckForUpdates(): Promise<void> {
+  if (updateState.checking || updateState.installing) return;
+  const now = Date.now();
+  if (updateState.lastCheckedAt === 0) {
+    if (updateState.lastFailedAt === 0 || now - updateState.lastFailedAt >= 2 * 60 * 1000) {
+      await runCheckForUpdates(true);
+    }
+    return;
+  }
+  const interval = updateState.result?.hasUpdate ? 2 * 60 * 60 * 1000 : 30 * 60 * 1000;
+  if (now - updateState.lastCheckedAt >= interval) {
+    await runCheckForUpdates(true);
+  }
+}
+
+async function runDownloadAndInstall(): Promise<void> {
+  const res = updateState.result;
+  if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
+  updateState.installing = true;
+  updateState.error = null;
+  updateState.outcomeStatus = null;
+  updateState.outcomeMessage = null;
+  lastRenderedUpdateStage = "downloading";
+  updateState.progress = {
+    stage: "downloading",
+    downloaded: 0,
+    total: res.size,
+    percent: 0,
+    message: t("正在准备下载..."),
+  };
+  rerenderPreservingScroll();
+  try {
+    const outcome = await invoke<InstallUpdateOutcome>("download_and_install_update", {
+      request: {
+        version: res.latestVersion,
+        downloadUrl: res.downloadUrl,
+        sha256: res.sha256,
+        filename: res.filename,
+      },
+    });
+    updateState.outcomeStatus = outcome.status;
+    updateState.outcomeMessage = outcome.message;
+  } catch (err) {
+    updateState.error = String(err);
+  } finally {
+    updateState.installing = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function setModal(next: ModalMode): Promise<void> {
+  if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
+    void invoke("stop_lan_sync_share").catch(() => {});
+  }
+  const prevKind = modal.kind;
+  const wasActive = prevKind !== "none";
+  const isActive = next.kind !== "none";
+  if (isActive) {
+    hideQuotaHoverPopover();
+  }
+  if (prevKind === "cue-auth" && next.kind !== "cue-auth") {
+    cueStageBusy = false;
+    cueDirectSending = false;
+  }
+  if (next.kind !== prevKind) {
+    hiveAcctAdvOpen = null;
+    if (prevKind === "settings" && modal.kind === "settings" && next.kind !== "settings") {
+      const savedZoom = clampUiZoomPercent(snapshot?.settings?.uiZoomPercent);
+      if (modal.uiZoomPercent !== savedZoom) {
+        void applyFrontendUiZoom(savedZoom, false);
+      }
+    }
+    shouldAnimateModal = isActive;
+    modalOverlayScrollTop = 0;
+    groupMemberPickerScrollTop = 0;
+    modalCardScrollTop = 0;
+  }
+  modal = next;
+  if (wasActive !== isActive) {
+    try {
+      snapshot = await invoke<ManagerSnapshot>("set_modal_active", {
+        active: isActive,
+      });
+    } catch (err) {
+      if (snapshot) {
+        snapshot = { ...snapshot, notice: String(err) };
+      }
+    }
+  }
+  render();
+  if (next.kind === "add" || next.kind === "rename") {
+    const input = document.querySelector<HTMLInputElement>("#modal-alias-input");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  } else if (next.kind === "group") {
+    const input = document.querySelector<HTMLInputElement>("#modal-group-name-input");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  } else if (next.kind === "group-knowledge") {
+    document.querySelector<HTMLTextAreaElement>("#modal-group-context-input")?.focus();
+  } else if (next.kind === "settings") {
+    document.querySelector<HTMLInputElement>("#modal-shortcut-input")?.focus();
+  } else if (next.kind === "remove" || next.kind === "delete-group") {
+    document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.focus();
+  }
+}
+
+let navSwitchGen = 0;
+
+async function callCommand(
+  cmd: string,
+  args: Record<string, unknown> = {},
+  optimisticTarget: AccountKey | null = null
+): Promise<boolean> {
+  const isNavCmd =
+    cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
+  const isGroupSendCmd = cmd === "send_group_message";
+  if (isNavCmd) {
+    const myGen = ++navSwitchGen;
+    saveScrollPosition();
+    if (optimisticTarget) {
+      optimisticSwitching = optimisticTarget;
+      if (snapshot) {
+        snapshot = { ...snapshot, activeAccount: null };
+      }
+      render();
+      restoreScrollPosition();
+    }
+    try {
+      const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
+      if (myGen !== navSwitchGen) return true;
+      snapshot = nextSnap;
+      syncViewModeFromSnapshot(snapshot);
+      return true;
+    } catch (err) {
+      if (myGen === navSwitchGen && snapshot) {
+        snapshot = { ...snapshot, notice: String(err) };
+      }
+      return false;
+    } finally {
+      if (myGen === navSwitchGen) {
+        optimisticSwitching = null;
+        render();
+        restoreScrollPosition();
+      }
+    }
+  }
+  if (isGroupSendCmd) {
+    saveScrollPosition();
+    try {
+      snapshot = await invoke<ManagerSnapshot>(cmd, args);
+      syncViewModeFromSnapshot(snapshot);
+      return true;
+    } catch (err) {
+      if (snapshot) {
+        snapshot = { ...snapshot, notice: String(err) };
+      }
+      return false;
+    } finally {
+      render();
+      restoreScrollPosition();
+    }
+  }
+  if (busy) return false;
+  busy = true;
+  saveScrollPosition();
+  if (optimisticTarget) {
+    optimisticSwitching = optimisticTarget;
+    if (snapshot) {
+      snapshot = { ...snapshot, activeAccount: null };
+    }
+    render();
+    restoreScrollPosition();
+  }
+  try {
+    snapshot = await invoke<ManagerSnapshot>(cmd, args);
+    syncViewModeFromSnapshot(snapshot);
+    return true;
+  } catch (err) {
+    if (
+      (cmd === "add_account" && modal.kind === "add") ||
+      (cmd === "rename_account" && modal.kind === "rename") ||
+      (cmd === "clear_account_data" && modal.kind === "rename") ||
+      (cmd === "import_account_cookies" && modal.kind === "rename") ||
+      ((cmd === "create_group_chat" || cmd === "update_group_chat") && modal.kind === "group") ||
+      ((cmd === "update_group_knowledge" || cmd === "reset_group_thread_binding") &&
+        modal.kind === "group-knowledge") ||
+      ((cmd === "upsert_external_agent" || cmd === "delete_external_agent") &&
+        modal.kind === "external-agents") ||
+      (cmd === "update_app_settings" && modal.kind === "settings")
+    ) {
+      modal.error = String(err);
+    } else if (snapshot) {
+      snapshot = { ...snapshot, notice: String(err) };
+    }
+    return false;
+  } finally {
+    optimisticSwitching = null;
+    busy = false;
+    render();
+    restoreScrollPosition();
+  }
+}
+
+function currentProvider(state: ManagerSnapshot): ProviderInfo {
+  return (
+    state.providers.find((p) => p.id === state.selectedProviderId) ??
+    state.providers[0]
+  );
+}
+
+function renderUpdateModal(): string {
+  const res = updateState.result;
+  const curVer = res ? res.currentVersion : "...";
+  const hasUpdate = Boolean(res?.hasUpdate);
+  const title = hasUpdate
+    ? t("发现新版本 v{0}", escapeHtml(res!.latestVersion))
+    : t("检查更新");
+
+  const versionRow = res
+    ? `
+      <div class="update-version-row">
+        <span class="update-version-pill">${tHtml("当前 v{0}", escapeHtml(curVer))}</span>
+        ${
+          hasUpdate
+            ? `<span>→</span><span class="update-version-pill latest">${tHtml("最新 v{0}", escapeHtml(res.latestVersion))}</span>`
+            : ""
+        }
+        ${res.size ? `<span class="update-size-label">${escapeHtml(formatBytes(res.size))}</span>` : ""}
+      </div>
+    `
+    : `<div class="modal-desc">${tHtml("正在连接 GitHub Releases 检查版本信息...")}</div>`;
+
+  let bodyHtml = "";
+  if (updateState.checking && !res) {
+    bodyHtml = `
+      <div class="update-progress-wrap">
+        <div class="update-progress-track"><div class="update-progress-fill indeterminate"></div></div>
+      </div>
+    `;
+  } else if (res) {
+    const noteText = res.releaseNotes.trim();
+    if (hasUpdate) {
+      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>`;
+      if (!res.downloadUrl) {
+        bodyHtml += `<div class="modal-desc">${tHtml("当前发布尚未包含本平台自动安装包，请点击「发布页」手动下载。")}</div>`;
+      }
+    } else {
+      bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("当前已是最新版本。"))}</div>`;
+    }
+  }
+
+  const prog = updateState.progress;
+  const showProgress =
+    prog &&
+    prog.stage !== "error" &&
+    (updateState.installing ||
+      updateState.outcomeStatus === "restarting" ||
+      prog.stage === "ready");
+  if (showProgress) {
+    lastRenderedUpdateStage = prog.stage;
+    const isIndeterminate = prog.percent === null;
+    const widthStyle = isIndeterminate ? "" : `style="width:${Math.max(0, Math.min(100, prog.percent!))}%"`;
+    bodyHtml += `
+      <div class="update-progress-wrap">
+        <div class="update-progress-meta">
+          <span id="update-progress-text">${escapeHtml(tBackend(prog.message))}</span>
+          <span id="update-progress-pct" class="update-progress-pct">${escapeHtml(formatProgressSummary(prog))}</span>
+        </div>
+        <div class="update-progress-track">
+          <div id="update-progress-bar" class="update-progress-fill ${isIndeterminate ? "indeterminate" : ""}" ${widthStyle}></div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (updateState.outcomeMessage) {
+    bodyHtml += `<div class="update-outcome-box">${escapeHtml(tBackend(updateState.outcomeMessage))}</div>`;
+  }
+  if (updateState.error) {
+    bodyHtml += `<div class="update-error-box">${escapeHtml(tBackend(updateState.error))}</div>`;
+  }
+
+  const canInstall = hasUpdate && Boolean(res?.downloadUrl);
+  const disablePrimary =
+    updateState.checking ||
+    updateState.installing ||
+    updateState.outcomeStatus === "restarting";
+  const primaryBtn = canInstall
+    ? `<button id="update-install-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
+        updateState.installing
+          ? t("更新中...")
+          : updateState.outcomeStatus === "needs_permission"
+            ? t("已授权，继续安装")
+            : snapshot?.platform === "ios"
+              ? t("前往下载 IPA")
+              : t("立即下载并更新")
+      }</button>`
+    : `<button id="update-recheck-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
+        updateState.checking ? t("检查中...") : t("重新检查")
+      }</button>`;
+
+  const pageBtn = res?.releasePageUrl
+    ? `<button id="update-open-page-btn" class="btn" type="button">${tHtml("发布页")}</button>`
+    : "";
+
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-title">${title}</div>
+        ${versionRow}
+        ${bodyHtml}
+        <div class="modal-footer">
+          <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
+          ${pageBtn}
+          ${primaryBtn}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function supportsAccountProxy(platform: ManagerSnapshot["platform"]): boolean {
+  return (
+    platform === "macos" ||
+    platform === "windows" ||
+    platform === "ios" ||
+    platform === "android"
+  );
+}
+
+function formatGroupPickerHint(
+  eligibleCount: number,
+  ineligibleCount: number,
+  selectedCount: number,
+  hasPickerContent: boolean
+): string {
+  if (eligibleCount === 0 && !hasPickerContent) {
+    return t("暂无可用成员，请先登录网页账号或添加 API / CLI 成员。");
+  }
+  if (ineligibleCount > 0) {
+    return t("已自动过滤 {0} 个未登录或登录失效网页账号（已选 {1}/30）。", ineligibleCount, selectedCount);
+  }
+  return t("支持网页账号与 API / CLI 混合协同（已选 {0}/30）。", selectedCount);
+}
+
+function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
+  const platform = state.platform;
+  if (modal.kind === "none") return "";
+  if (modal.kind === "update") {
+    return renderUpdateModal();
+  }
+  if (modal.kind === "relay-intro") {
+    // GEN-28: one-time risk sheet before Relay Direct is enabled.
+    const risks = [
+      "Lebih lambat — satu jawaban bisa 30–60 detik.",
+      "Kalau Google minta verifikasi (captcha), relay berhenti sopan dan kamu diminta lanjut di mode Web — verifikasi tidak pernah dipecahkan otomatis.",
+      "Ada risiko kecil akun Google ditandai aktivitas tidak biasa; relay berhenti sendiri saat tanda itu muncul.",
+      "Foto dilampirkan lewat halaman web — kadang bisa gagal; kalau gagal, pesan tidak terkirim tanpa foto.",
+    ];
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card hive-sheet-card">
+          <div class="modal-title">${tHtml("Direct (Relay) untuk Gemini")} <span class="hive-relay-badge">${tHtml("Eksperimen")}</span></div>
+          <div class="modal-desc">${tHtml("Pesanmu diketikkan Hive ke halaman web Gemini di latar belakang, lalu jawabannya dipanen ke sini.")}</div>
+          <div class="hive-relay-risks">
+            ${risks.map((r) => `<div class="modal-hint">• ${tHtml(r)}</div>`).join("")}
+          </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Nanti saja")}</button>
+            <button id="relay-intro-enable-btn" class="btn" type="button">${tHtml("Aktifkan")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "community") {
+    const info = modal.data;
+    const qqQrSrc = info?.qrDataUrl || "/community-qr.jpg";
+    const wechatQrSrc = info?.wechatQrDataUrl || "/community-wechat-qr.jpg";
+    const groupNumber = info?.wechatId || "1134249277";
+    const telegramUrl = info?.telegramUrl || "https://t.me/+MvesIGdQFGxiODk9";
+    const qrBody = modal.loading
+      ? `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在获取最新交流群二维码…")}</span></div>`
+      : `
+        <div class="community-qr-grid">
+          <div class="community-qr-item">
+            <div class="community-qr-label">${tHtml("QQ 交流群")}</div>
+            <div class="community-qr-frame"><img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("QQ交流群二维码")}" class="community-qr-img" /></div>
+          </div>
+          <div class="community-qr-item">
+            <div class="community-qr-label">${tHtml("微信交流群")}</div>
+            <div class="community-qr-frame"><img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("微信交流群二维码")}" class="community-qr-img" /></div>
+          </div>
+        </div>
+      `;
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card community-modal-card">
+          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
+          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
+          <div class="community-qr-stage">${qrBody}</div>
+          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。"))}</div>
+          <div class="community-wechat-row">
+            <span>${tHtml("QQ 群号：")}<code>${escapeHtml(groupNumber)}</code></span>
+            <button id="community-copy-wechat-btn" class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber)}" type="button">${tHtml("复制群号")}</button>
+          </div>
+          <div class="community-wechat-row">
+            <span>${tHtml("Telegram 群组：")}</span>
+            <button id="community-open-telegram-btn" class="btn mini-test-btn" data-telegram-url="${escapeHtml(telegramUrl)}" type="button">${tHtml("打开 Telegram 群")}</button>
+            <button id="community-copy-telegram-btn" class="btn mini-test-btn" data-copy-telegram="${escapeHtml(telegramUrl)}" type="button">${tHtml("复制链接")}</button>
+          </div>
+          ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
+            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/ldjx7/multi-agent-account-manager/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
+            <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "sync") {
+    const busyAny = Boolean(
+      modal.lanShareBusy ||
+        modal.lanPullBusy ||
+        modal.lanScanBusy ||
+        modal.webdavTestBusy ||
+        modal.webdavPushBusy ||
+        modal.webdavPullBusy ||
+        modal.webdavAutoSaving ||
+        modal.cloudConfigQrBusy ||
+        modal.cloudConfigImportBusy ||
+        modal.fileExportBusy ||
+        modal.fileImportBusy
+    );
+    const shareInfo = modal.lanShareInfo;
+    const isRelayActive = shareInfo?.mode === "relay";
+    const exportRes = modal.fileExportResult;
+    const summary = modal.importSummary;
+    const selectedKeySet = new Set(modal.selectedAccountKeys.map((k) => k.toLowerCase()));
+    const totalSyncAccounts = state.accounts.length;
+    const selectedSyncAccounts = state.accounts.filter((a) =>
+      selectedKeySet.has(`${a.providerId}:${a.uuid}`.toLowerCase())
+    ).length;
+    const syncAccountPickerHtml =
+      totalSyncAccounts > 0
+        ? `
+          <div class="sync-account-picker">
+            <div class="sync-account-picker-head">
+              <span id="sync-account-picker-count">${tHtml("同步 / 导出账号：{0}", selectedSyncAccounts === totalSyncAccounts ? t("全部 {0} 个", totalSyncAccounts) : t("已选 {0} / {1} 个", selectedSyncAccounts, totalSyncAccounts))}</span>
+              <button id="sync-account-picker-toggle" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>${modal.accountPickerExpanded ? t("收起") : t("选择账号")}</button>
+            </div>
+            ${
+              modal.accountPickerExpanded
+                ? `
+              <div class="sync-account-picker-actions">
+                <button id="sync-account-select-all" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("全选")}</button>
+                <button id="sync-account-select-none" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("清空")}</button>
+              </div>
+              <div class="sync-account-picker-list">
+                ${state.accounts
+                  .map((acc) => {
+                    const key = `${acc.providerId}:${acc.uuid}`;
+                    const checked = selectedKeySet.has(key.toLowerCase());
+                    const providerLabel = acc.providerId === "muse" ? "Muse" : acc.providerId === "hark" ? "Hark" : acc.providerId === "cue" ? "Cue" : acc.providerId === "xiaodou" ? t("小豆") : acc.providerId === "dot" ? "Dot" : acc.providerId;
+                    const authLabel = acc.authState === "authenticated" ? t("已登录") : t("未登录");
+                    return `
+                      <label class="sync-account-pick-item">
+                        <input class="sync-account-pick-cb" type="checkbox" data-account-key="${escapeHtml(key)}" ${checked ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+                        <span class="sync-account-pick-tag">${escapeHtml(providerLabel)}</span>
+                        <span class="sync-account-pick-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                        <span class="sync-account-pick-auth ${acc.authState === "authenticated" ? "ok" : ""}">${authLabel}</span>
+                      </label>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            `
+                : ""
+            }
+          </div>
+        `
+        : "";
+    const tabBody =
+      modal.tab === "lan"
+        ? `
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("作为发送端（生成临时加密共享）")}</div>
+            <label class="sync-relay-toggle">
+              <input id="sync-relay-toggle" type="checkbox" ${modal.relayEnabled ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("启用官网 / Cloudflare 加密中转通道（默认关闭，跨网或开代理时可选）")}</span>
+            </label>
+            ${
+              modal.relayEnabled
+                ? `
+              <div class="sync-privacy-note">${tHtml("不收集任何用户数据：每次同步均在本地随机生成一次性 256-bit 密钥进行 AES-256-GCM 端到端加密，密钥仅包含在二维码/同步串中，绝不上传服务端；服务端仅临时暂存纯密文，无法解密，3 分钟或拉取完成后立即销毁。")}</div>
+              <div class="sync-inline-row">
+                <input id="sync-relay-url" class="modal-input" maxlength="260" placeholder="${tHtml("官网或自建 Cloudflare Worker 地址（https://...）")}" value="${escapeHtml(modal.relayUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <button id="sync-lan-start-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.lanShareBusy ? t("上传密文中...") : isRelayActive ? t("重新生成") : t("生成随机加密中转码")}</button>
+              </div>
+            `
+                : `
+              <div class="modal-hint">${tHtml("默认仅通过本地局域网点对点直连（3 分钟或最多 3 次拉取后自动关闭）。")}</div>
+              <div class="sync-inline-row">
+                <input id="sync-lan-share-pass" class="modal-input" maxlength="64" placeholder="${tHtml("同步口令（留空自动生成 6 位数字 PIN）")}" value="${escapeHtml(modal.lanSharePassDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <button id="sync-lan-start-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.lanShareBusy ? t("开启中...") : shareInfo && !isRelayActive ? t("重新开启") : t("开启共享")}</button>
+              </div>
+            `
+            }
+            ${
+              shareInfo
+                ? `
+              <div class="sync-qr-wrap">
+                <div class="sync-qr-box">${shareInfo.qrSvg}</div>
+                <div class="sync-meta-grid">
+                  <span class="sync-meta-label">${isRelayActive ? t("中转通道") : t("局域网地址")}</span>
+                  <span class="sync-meta-val">${escapeHtml(shareInfo.address)}</span>
+                  <span class="sync-meta-label">${isRelayActive ? t("端到端加密") : t("同步口令")}</span>
+                  <span class="sync-meta-val">${escapeHtml(shareInfo.passphrase)}</span>
+                  <span class="sync-meta-label">${tHtml("打包内容")}</span>
+                  <span>${tHtml("{0} 个账号（含 {1} 个登录态）", shareInfo.accountCount, shareInfo.cookieAccountCount)}</span>
+                  <span class="sync-meta-label">${isRelayActive ? t("销毁策略") : t("有效期")}</span>
+                  <span>${tHtml("约 3 分钟 / 最多 {0} 次拉取{1}", shareInfo.maxDownloads, isRelayActive ? t("后自动销毁") : "")}</span>
+                </div>
+                <div class="sync-ops-row">
+                  <button id="sync-lan-copy-uri-btn" class="mini-btn" type="button">${tHtml("复制同步串")}</button>
+                  <button id="sync-lan-stop-btn" class="mini-btn danger-btn" type="button">${isRelayActive ? t("立即销毁并停止") : t("停止共享")}</button>
+                </div>
+              </div>
+            `
+                : ""
+            }
+          </div>
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("作为接收端（扫码或输入同步串拉取）")}</div>
+            ${
+              isMobilePlatform(state.platform)
+                ? `<button id="sync-lan-scan-btn" class="btn primary sync-scan-btn" type="button" ${busyAny ? "disabled" : ""}>${ICON_QR_SCAN}<span>${modal.lanScanBusy ? t("正在识别并同步...") : t("扫码直接同步")}</span></button>`
+                : ""
+            }
+            <input id="sync-lan-pull-addr" class="modal-input" maxlength="512" placeholder="${tHtml("输入局域网地址或粘贴 maam-sync:// 同步串（支持局域网与中转码）")}" value="${escapeHtml(modal.lanPullAddrDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+            <div class="sync-inline-row">
+              <input id="sync-lan-pull-pass" class="modal-input" maxlength="128" placeholder="${tHtml("口令或二维码自动填入的端到端密钥片段")}" value="${escapeHtml(modal.lanPullPassDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <button id="sync-lan-pull-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.lanPullBusy ? t("拉取中...") : t("拉取并合并")}</button>
+            </div>
+          </div>
+        `
+        : modal.tab === "webdav"
+          ? `
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("多后端零信任云端配置")}</div>
+            <div class="modal-hint">${tHtml("全部密文均在本机先做 AES-256-GCM 端到端加密后上传；官方不托管任何密钥或服务器，仅同步到你自己的私有存储。")}</div>
+            <div class="cloud-provider-tabs">
+              <button class="cloud-provider-tab ${modal.cloudProvider === "webdav" ? "active" : ""}" data-cloud-provider="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
+              <button class="cloud-provider-tab ${modal.cloudProvider === "github_gist" ? "active" : ""}" data-cloud-provider="github_gist" type="button" ${busyAny ? "disabled" : ""}>GitHub Gist</button>
+              <button class="cloud-provider-tab ${modal.cloudProvider === "cloudflare" ? "active" : ""}" data-cloud-provider="cloudflare" type="button" ${busyAny ? "disabled" : ""}>Cloudflare</button>
+              <button class="cloud-provider-tab ${modal.cloudProvider === "http" ? "active" : ""}" data-cloud-provider="http" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自定义 HTTP")}</button>
+            </div>
+            ${
+              modal.cloudProvider === "webdav"
+                ? `
+              <div class="modal-hint">${tHtml("支持坚果云、Nextcloud、AList / OpenList、NAS 等标准 WebDAV（公网需使用 HTTPS，局域网可用 HTTP）。连接或同步成功后会自动记住地址与凭据。")}</div>
+              <input id="sync-webdav-url" class="modal-input" maxlength="512" placeholder="${tHtml("WebDAV 地址（如 https://dav.jianguoyun.com/dav/diehao/）")}" value="${escapeHtml(modal.webdavUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <div class="sync-inline-row">
+                <input id="sync-webdav-user" class="modal-input" maxlength="128" placeholder="${tHtml("用户名 / 邮箱")}" value="${escapeHtml(modal.webdavUserDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <input id="sync-webdav-pass" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("应用密码")}" value="${escapeHtml(modal.webdavPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              </div>
+              <div class="sync-inline-row">
+                <input id="sync-webdav-filename" class="modal-input" maxlength="128" placeholder="${tHtml("同步文件名（默认 maam-sync.maam）")}" value="${escapeHtml(modal.webdavFilenameDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <button id="sync-webdav-test-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavTestBusy ? t("测试中...") : t("测试连接")}</button>
+              </div>
+            `
+                : modal.cloudProvider === "github_gist"
+                  ? `
+              <div class="modal-hint">${tHtml("GitHub 私有 Gist（免搭建，自动同步到本人私有 Gist）")}</div>
+              <input id="sync-cloud-token" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("GitHub Token（需勾选 gist 权限的 PAT）")}" value="${escapeHtml(modal.cloudAuthTokenDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <input id="sync-cloud-gist-id" class="modal-input" maxlength="128" placeholder="${tHtml("Gist ID（可留空，首次上传自动创建私有 Gist）")}" value="${escapeHtml(modal.cloudGistIdDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <div class="sync-inline-row">
+                <input id="sync-webdav-filename" class="modal-input" maxlength="128" placeholder="${tHtml("同步文件名（默认 maam-sync.maam）")}" value="${escapeHtml(modal.webdavFilenameDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <button id="sync-webdav-test-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavTestBusy ? t("测试中...") : t("测试连接")}</button>
+              </div>
+            `
+                  : modal.cloudProvider === "cloudflare"
+                    ? `
+              <div class="modal-hint">${tHtml("支持复用本项目的 relay-worker 部署到自己的 Cloudflare 账号；首次上传自动绑定当前访问口令。")}</div>
+              <input id="sync-webdav-url" class="modal-input" maxlength="512" placeholder="${tHtml("自建 Cloudflare Worker 地址（如 https://my-sync.workers.dev）")}" value="${escapeHtml(modal.webdavUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <div class="sync-inline-row">
+                <input id="sync-cloud-slot" class="modal-input" maxlength="64" placeholder="${tHtml("槽位名（默认 default，仅限字母数字/-/_）")}" value="${escapeHtml(modal.cloudSlotIdDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <input id="sync-cloud-token" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("访问口令（X-Sync-Token，至少 8 位）")}" value="${escapeHtml(modal.cloudAuthTokenDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              </div>
+              <div class="sync-ops-row">
+                <button id="sync-webdav-test-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavTestBusy ? t("测试中...") : t("测试连接")}</button>
+              </div>
+            `
+                    : `
+              <div class="modal-hint">${tHtml("支持任何支持 GET / PUT 的存储端点（如 S3/R2 预签名 URL、私人网盘或自建文件接口，公网需 HTTPS）。")}</div>
+              <input id="sync-webdav-url" class="modal-input" maxlength="1024" placeholder="${tHtml("完整同步端点 URL（https://...）")}" value="${escapeHtml(modal.webdavUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <div class="sync-inline-row">
+                <input id="sync-cloud-header" class="modal-input" maxlength="64" placeholder="${tHtml("认证头名称（默认 Authorization，如 X-Api-Key）")}" value="${escapeHtml(modal.cloudAuthHeaderDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                <input id="sync-cloud-token" class="modal-input" type="password" maxlength="512" placeholder="${tHtml("认证令牌 / Header 值（自动补充 Bearer）")}" value="${escapeHtml(modal.cloudAuthTokenDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              </div>
+              <div class="sync-ops-row">
+                <button id="sync-webdav-test-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavTestBusy ? t("测试中...") : t("测试连接")}</button>
+              </div>
+            `
+            }
+            ${modal.webdavHint ? `<div class="modal-hint">${escapeHtml(tBackend(modal.webdavHint))}</div>` : ""}
+          </div>
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("端到端加密上传与增量拉取")}</div>
+            <div class="sync-privacy-note">${tHtml("所有账号、时区、群聊与 Cookie（代理配置按上方开关决定）均在本地使用 AES-256-GCM 加密后上传，云端仅保存密文（加密口令仅保存在本机，不上传服务端）；按单账号登录更新时间合并，不误覆盖最新登录态。")}</div>
+            <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置/输入端到端加密口令（至少 4 位，两端需一致）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+            <div class="sync-ops-row">
+              <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? t("加密上传中...") : t("加密上传到云端")}</button>
+              <button id="sync-webdav-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPullBusy ? t("拉取解密中...") : t("从云端拉取并合并")}</button>
+            </div>
+          </div>
+          <div class="sync-section webdav-auto-box">
+            <div class="sync-section-title">${tHtml("无感自动同步")}</div>
+            <div class="modal-hint">${tHtml("启用后，任意设备登录或导入 Cookie 将即时加密推送；切回前台或遇到失效账号时自动拉取云端最新登录态实现全端免重登。")}</div>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-enabled" type="checkbox" ${modal.webdavAutoEnabled ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("开启后台定时自动推送变更")}</span>
+            </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-pull" type="checkbox" ${modal.webdavAutoPullStartup ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("应用启动时自动从云端拉取并合并")}</span>
+            </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-cloud-auto-push-auth" type="checkbox" ${modal.cloudAutoPushOnAuth ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("账号登录 / 导入 Cookie 后即时自动推送最新登录态")}</span>
+            </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-cloud-auto-pull-resume" type="checkbox" ${modal.cloudAutoPullOnResume ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("切回前台或切到失效账号时自动拉取云端最新登录态恢复")}</span>
+            </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-proxy" type="checkbox" ${modal.webdavAutoIncludeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("自动同步中包含代理配置")}</span>
+            </label>
+            <div class="sync-inline-row">
+              <label class="modal-desc" for="sync-webdav-auto-interval">${tHtml("定时同步间隔（分钟）")}</label>
+              <select id="sync-webdav-auto-interval" class="modal-input webdav-interval-select" ${busyAny ? "disabled" : ""}>
+                ${(() => {
+                  const intervalMins = modal.webdavAutoIntervalMins;
+                  return [5, 15, 30, 60]
+                    .map(
+                      (m) =>
+                        `<option value="${m}" ${intervalMins === m ? "selected" : ""}>${tHtml("每 {0} 分钟", m)}</option>`
+                    )
+                    .join("");
+                })()}
+              </select>
+              <button id="sync-webdav-auto-save-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavAutoSaving ? t("保存中...") : t("保存自动同步设置")}</button>
+            </div>
+            ${
+              state.settings.webdav?.lastSyncStatus
+                ? `<div class="modal-hint">${tHtml("最近同步：{0}{1}", escapeHtml(tBackend(state.settings.webdav.lastSyncStatus)), state.settings.webdav.lastSyncAtMs ? ` (${escapeHtml(formatLocalDateTime(state.settings.webdav.lastSyncAtMs))})` : "")}</div>`
+                : ""
+            }
+          </div>
+          <div class="sync-section cloud-cfg-box">
+            <div class="sync-section-title">${tHtml("跨设备一键绑定云配置（扫码 / 粘贴配置串）")}</div>
+            <div class="modal-hint">${tHtml("配置码包含当前后端凭据与端到端加密口令，仅限本人设备间扫码绑定。")}</div>
+            <div class="sync-ops-row">
+              <button id="sync-cloud-cfg-gen-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.cloudConfigQrBusy ? t("生成中...") : t("生成配置二维码")}</button>
+              ${
+                isMobilePlatform(state.platform)
+                  ? `<button id="sync-cloud-cfg-scan-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.cloudConfigImportBusy ? t("识别中...") : t("扫码导入云配置")}</button>`
+                  : ""
+              }
+            </div>
+            ${
+              modal.cloudConfigQr
+                ? `
+              <div class="sync-qr-wrap">
+                <div class="sync-qr-box">${modal.cloudConfigQr.qrSvg}</div>
+                <div class="sync-ops-row">
+                  <button id="sync-cloud-cfg-copy-btn" class="mini-btn" type="button">${tHtml("复制配置串")}</button>
+                </div>
+              </div>
+            `
+                : ""
+            }
+            <div class="sync-inline-row">
+              <input id="sync-cloud-cfg-input" class="modal-input" maxlength="8192" placeholder="${tHtml("粘贴另一台设备生成的 maam-cloud-cfg://... 配置串")}" value="${escapeHtml(modal.cloudConfigImportDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <button id="sync-cloud-cfg-import-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.cloudConfigImportBusy ? t("导入中...") : t("导入并拉取同步")}</button>
+            </div>
+          </div>
+        `
+          : `
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("导出加密备份（.maam）")}</div>
+            <div class="modal-hint">${tHtml("AES-256-GCM 端到端加密包含所有账号、时区、群聊与 Cookie 登录态（代理配置按上方开关决定）。")}</div>
+            <div class="sync-inline-row">
+              <input id="sync-file-export-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置加密口令（至少 4 位）")}" value="${escapeHtml(modal.fileExportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              <button id="sync-file-export-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.fileExportBusy ? t("导出中...") : t("导出备份")}</button>
+            </div>
+            ${
+              exportRes
+                ? `
+              <div class="modal-hint">${tHtml("已加密 {0} 个账号（{1} 个含 Cookie）。{2}", exportRes.accountCount, exportRes.cookieAccountCount, exportRes.savedPath ? `<br/>${tHtml("已保存：")}<code>${escapeHtml(exportRes.savedPath)}</code>` : "")}</div>
+              <div class="sync-ops-row">
+                ${exportRes.downloadId != null ? `<button id="sync-file-reveal-btn" class="mini-btn" type="button">${tHtml("打开文件位置")}</button>` : ""}
+                <button id="sync-file-download-btn" class="mini-btn" type="button">${tHtml("保存 .maam 文件")}</button>
+                <button id="sync-file-copy-btn" class="mini-btn" type="button">${tHtml("复制密文")}</button>
+              </div>
+            `
+                : ""
+            }
+          </div>
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("导入并解密备份")}</div>
+            <input id="sync-file-picker" class="sync-file-input" type="file" accept=".maam,.json,application/json,text/plain" ${busyAny ? "disabled" : ""} />
+            ${modal.fileImportFileName ? `<div class="modal-hint">${tHtml("已读取文件：{0}", escapeHtml(modal.fileImportFileName))}</div>` : ""}
+            <textarea id="sync-file-import-json" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("或直接在此粘贴 .maam 加密备份全文")}" spellcheck="false" ${busyAny ? "disabled" : ""}>${escapeHtml(modal.fileImportJsonDraft)}</textarea>
+            <div class="sync-inline-row">
+              <input id="sync-file-import-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("输入备份时的解密口令")}" value="${escapeHtml(modal.fileImportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              <button id="sync-file-import-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.fileImportBusy ? t("导入中...") : t("解密并导入")}</button>
+            </div>
+          </div>
+        `;
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card sync-modal-card">
+          <div class="modal-title">${tHtml("多端加密同步")}</div>
+          <div class="sync-tabs">
+            <button id="sync-tab-lan" class="sync-tab-btn ${modal.tab === "lan" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>${tHtml("扫码 / 局域网")}</button>
+            <button id="sync-tab-webdav" class="sync-tab-btn ${modal.tab === "webdav" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>${tHtml("云端自动同步")}</button>
+            <button id="sync-tab-file" class="sync-tab-btn ${modal.tab === "file" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>${tHtml("加密备份文件")}</button>
+          </div>
+          <label class="sync-relay-toggle">
+            <input id="sync-include-proxy-toggle" type="checkbox" ${modal.includeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+            <span>${tHtml("同步 / 导出时包含账号代理配置（默认关闭，跨设备建议关闭）")}</span>
+          </label>
+          ${syncAccountPickerHtml}
+          ${tabBody}
+          ${
+            summary
+              ? `<div class="sync-summary-box">${tHtml("同步成功：新增 {0} 个账号，更新 {1} 个账号，写入 {2} 个登录态{3}{4}", summary.addedAccounts, summary.updatedAccounts, summary.importedCookieAccounts, summary.mergedGroups > 0 ? t("，合并 {0} 个群聊", summary.mergedGroups) : "", summary.skippedCookieAccounts > 0 ? t("（{0} 个 Cookie 写入跳过）", summary.skippedCookieAccounts) : "")}</div>`
+              : ""
+          }
+          ${modal.copyHint ? `<div class="modal-hint">${escapeHtml(tBackend(modal.copyHint))}</div>` : ""}
+          ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("关闭")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "settings") {
+    const saving = Boolean(modal.saving);
+    const shortcutPresets = [
+      { label: t("默认"), val: "CommandOrControl+Shift+M" },
+      { label: "Alt+Space", val: "Alt+Space" },
+      { label: "Cmd/Ctrl+Alt+A", val: "CommandOrControl+Alt+A" },
+      { label: t("禁用"), val: "" },
+    ];
+    const statusText = state.globalShortcutActive
+      ? t("快捷键已生效")
+      : state.globalShortcutError
+        ? state.globalShortcutError
+        : state.settings.globalShortcut
+          ? t("未激活")
+          : t("已禁用");
+    const intervalPresets = [
+      { label: t("5 分钟"), val: 5 },
+      { label: t("15 分钟"), val: 15 },
+      { label: t("30 分钟"), val: 30 },
+      { label: t("仅手动"), val: 0 },
+    ];
+    const isMobile = isMobilePlatform(state.platform);
+    const supportsProxy = supportsAccountProxy(state.platform);
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card settings-modal-card">
+          <div class="modal-title">${isMobile ? t("应用设置") : t("桌面端设置")}</div>
+          <label class="setting-row" for="modal-language-select">
+            <span class="setting-label">${tHtml("界面语言")}</span>
+            <select id="modal-language-select" class="modal-input setting-select">
+              <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
+              <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
+              <option value="id" lang="id" ${getLanguage() === "id" ? "selected" : ""}>Bahasa Indonesia</option>
+            </select>
+          </label>
+          <div class="notify-sound-panel">
+            <div class="notify-sound-row">
+              <span class="notify-sound-label">${tHtml("字体与界面缩放")}</span>
+              <div class="notify-sound-controls">
+                <input id="modal-ui-zoom-slider" class="notify-volume-slider" type="range" min="${UI_ZOOM_MIN}" max="${UI_ZOOM_MAX}" step="${UI_ZOOM_STEP}" value="${escapeHtml(String(modal.uiZoomPercent))}" ${saving ? "disabled" : ""} />
+                <span id="modal-ui-zoom-pct" class="notify-volume-pct">${escapeHtml(String(modal.uiZoomPercent))}%</span>
+                <button id="modal-ui-zoom-reset-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置")}</button>
+              </div>
+            </div>
+            <div class="notify-sound-row">
+              <span class="notify-sound-label">${tHtml("常用档位")}</span>
+              <div class="notify-sound-presets">
+                ${(() => {
+                  const currentZoom = modal.uiZoomPercent;
+                  return UI_ZOOM_PRESETS.map((pct) => {
+                    const active = currentZoom === pct;
+                    return `<button class="notify-preset-btn${active ? " active" : ""}" type="button" data-ui-zoom-preset="${pct}" ${saving ? "disabled" : ""}>${pct}%</button>`;
+                  }).join("");
+                })()}
+              </div>
+            </div>
+            <div class="modal-hint">${isMobile ? tHtml("调整应用内字体与界面显示比例。") : tHtml("同步调整界面与内置网页字号，桌面端也支持 Cmd/Ctrl + +/-/0 快捷缩放，右侧网页支持 Ctrl + 滚轮微调。")}</div>
+          </div>
+          ${!isMobile ? `
+          <label class="setting-row" for="modal-tray-checkbox">
+            <span class="setting-label">${tHtml("关闭主窗口时最小化到系统托盘")}</span>
+            <input id="modal-tray-checkbox" class="setting-checkbox" type="checkbox" ${modal.minimizeToTray ? "checked" : ""} ${saving ? "disabled" : ""} />
+          </label>
+          ` : ""}
+          <label class="setting-row" for="modal-auto-approve-checkbox">
+            <span class="setting-label">${isMobile ? t("自动审批权限请求（协议模式）") : t("自动审批权限请求（前台与后台保活账号）")}</span>
+            <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
+          </label>
+          <div class="modal-hint">${isMobile ? t("开启后，单聊/群聊协议模式的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。") : t("开启后，单聊/群聊协议模式与保活网页的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。")}</div>
+          ${!isMobile ? `
+          <label class="setting-row" for="modal-isolate-proxy-checkbox">
+            <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
+            <input id="modal-isolate-proxy-checkbox" class="setting-checkbox" type="checkbox" ${modal.isolateSameProxyKeepAlive ? "checked" : ""} ${saving ? "disabled" : ""} />
+          </label>
+          <div class="modal-hint">${tHtml("开启后，未配独立代理或共用同一代理的同平台账号仅保持当前活跃窗口，切号自动释放旧窗口；关闭则恢复全部后台预热保活。")}</div>
+          ` : ""}
+          <label class="setting-row" for="modal-protocol-transport-checkbox">
+            <span class="setting-label">${tHtml("启用协议直连加速（Hark / Muse / Cue / 小豆，失败自动回退 WebView）")}</span>
+            <input id="modal-protocol-transport-checkbox" class="setting-checkbox" type="checkbox" ${modal.enableProtocolTransport ? "checked" : ""} ${saving ? "disabled" : ""} />
+          </label>
+          <div class="setting-field">
+            <div class="setting-field-head">
+              <span class="modal-desc">${tHtml("消息提醒与提示音（协议直聊 / 群聊回复）")}</span>
+              <button id="modal-test-notify-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("测试通知")}</button>
+            </div>
+            <label class="setting-row" for="modal-reply-notification-checkbox">
+              <span class="setting-label">${tHtml("AI 回复时弹出系统通知")}</span>
+              <input id="modal-reply-notification-checkbox" class="setting-checkbox" type="checkbox" ${modal.replyNotificationEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+            </label>
+            <label class="setting-row" for="modal-reply-sound-checkbox">
+              <span class="setting-label">${tHtml("AI 回复时播放提示音")}</span>
+              <input id="modal-reply-sound-checkbox" class="setting-checkbox" type="checkbox" ${modal.replySoundEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+            </label>
+            <div class="notify-sound-panel">
+              <div class="notify-sound-row">
+                <span class="notify-sound-label">${tHtml("提示音音量")}</span>
+                <div class="notify-sound-controls">
+                  <input id="modal-reply-sound-volume" class="notify-volume-slider" type="range" min="10" max="100" step="5" value="${escapeHtml(String(modal.replySoundVolume))}" ${saving ? "disabled" : ""} />
+                  <span id="modal-reply-sound-volume-pct" class="notify-volume-pct">${escapeHtml(String(modal.replySoundVolume))}%</span>
+                  <button id="modal-preview-sound-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("试听")}</button>
+                </div>
+              </div>
+              <div class="notify-sound-row">
+                <span class="notify-sound-label">${tHtml("内置音效")}</span>
+                <div class="notify-sound-presets">
+                  ${(() => {
+                    const currentPreset = modal.replySoundPreset;
+                    const hasCustomSound = Boolean(modal.replySoundCustomDataUrl);
+                    return REPLY_SOUND_PRESETS.map((preset) => {
+                      const active = !hasCustomSound && currentPreset === preset.id;
+                      return `<button class="notify-preset-btn${active ? " active" : ""}" type="button" data-reply-sound-preset="${preset.id}" ${saving ? "disabled" : ""}>${tHtml(preset.label)}</button>`;
+                    }).join("");
+                  })()}
+                </div>
+              </div>
+              <div class="notify-sound-row">
+                <span class="notify-sound-label">${tHtml("通知音效")}</span>
+                ${(() => {
+                  const soundTitle = modal.replySoundCustomDataUrl
+                    ? modal.replySoundCustomName || t("自定义通知音")
+                    : `${t("内置")} · ${t(resolveReplySoundPreset(modal.replySoundPreset).label)}`;
+                  return `<span class="notify-sound-name" title="${escapeHtml(soundTitle)}">${escapeHtml(soundTitle)}</span>`;
+                })()}
+                <div class="notify-sound-actions">
+                  <input id="modal-reply-sound-file" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm" hidden />
+                  <button id="modal-pick-sound-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("选择音频")}</button>
+                  ${modal.replySoundCustomDataUrl ? `<button id="modal-clear-sound-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("恢复默认")}</button>` : ""}
+                </div>
+              </div>
+              <div class="modal-hint">${tHtml("内置 4 套通知音效，也可上传 MP3 / WAV / M4A / OGG 自定义音频（2MB 以内）。")}</div>
+            </div>
+            <label class="setting-row" for="modal-notify-background-only-checkbox">
+              <span class="setting-label">${tHtml("仅窗口后台或非当前会话时提醒")}</span>
+              <input id="modal-notify-background-only-checkbox" class="setting-checkbox" type="checkbox" ${modal.notifyOnlyWhenBackground ? "checked" : ""} ${saving ? "disabled" : ""} />
+            </label>
+            <div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。")}</div>
+          </div>
+          ${!isMobile ? `
+          <div class="setting-field">
+            <div class="setting-field-head">
+              <label class="modal-desc" for="modal-sync-interval-input">${tHtml("后台静默保活 / 额度检测间隔（分钟）")}</label>
+            </div>
+            <input id="modal-sync-interval-input" class="modal-input" type="number" min="0" max="120" step="1" value="${escapeHtml(String(modal.silentSyncIntervalMins))}" ${saving ? "disabled" : ""} />
+            <div class="preset-chips">
+              ${intervalPresets
+                .map(
+                  (p) =>
+                    `<button class="preset-chip" data-sync-interval-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+                )
+                .join("")}
+            </div>
+            <div class="modal-hint">${tHtml("窗口切回与定时检查均受此间隔限制；设为 0 则仅手动刷新。")}</div>
+          </div>
+          <div class="setting-field">
+            <div class="setting-field-head">
+              <label class="modal-desc" for="modal-shortcut-input">${tHtml("全局呼出 / 隐藏快捷键")}</label>
+              <span class="shortcut-status-pill ${state.globalShortcutActive ? "ok" : state.globalShortcutError ? "err" : ""}" title="${escapeHtml(statusText)}">${escapeHtml(state.globalShortcutActive ? t("已生效") : state.globalShortcutError ? t("注册失败") : t("未启用"))}</span>
+            </div>
+            <input id="modal-shortcut-input" class="modal-input" maxlength="80" placeholder="${tHtml("CommandOrControl+Shift+M（留空禁用）")}" value="${escapeHtml(modal.globalShortcut)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+            <div class="preset-chips">
+              ${shortcutPresets
+                .map(
+                  (p) =>
+                    `<button class="preset-chip" data-shortcut-preset="${escapeHtml(p.val)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+                )
+                .join("")}
+            </div>
+            ${state.globalShortcutError && !modal.error ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(state.globalShortcutError))}</div>` : `<div class="modal-hint">${tHtml("在任意应用中按下快捷键即可显示或隐藏主窗口；托盘菜单可完全退出。")}</div>`}
+          </div>
+          ` : ""}
+          ${supportsProxy ? `
+          <div class="setting-field">
+            <div class="setting-field-head">
+              <span class="modal-desc">${tHtml("多账号独立代理池（路由器模式）")}</span>
+              <button id="settings-open-proxy-pool-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("管理代理池 ({0})", (state.proxyPools ?? []).length)}</button>
+            </div>
+            <div class="modal-hint">${tHtml("也可在账号列表顶部工具栏直接点击「代理池」，支持 HTTP / SOCKS5（含账密）与故障自动切换。")}</div>
+          </div>
+          ` : ""}
+          ${!isMobile ? `
+          <div class="setting-field">
+            <label class="setting-row" for="modal-proto-capture-checkbox">
+              <span class="setting-label">${tHtml("协议接口抓包诊断（调试授权弹窗与上传）")}</span>
+              <input id="modal-proto-capture-checkbox" class="setting-checkbox" type="checkbox" ${state.protocolCaptureEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+            </label>
+            <div class="setting-field-head">
+              <span class="modal-hint">${tHtml("开启后在右侧账号页面触发一次「允许/拒绝」或图片上传，再点击导出（自动脱敏 Cookie 与密钥）。")}</span>
+              <button id="modal-export-proto-capture-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("导出抓包")}</button>
+            </div>
+          </div>
+          ` : ""}
+          ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "add" || modal.kind === "rename") {
+    const creating = modal.kind === "add";
+    const saving = Boolean(modal.saving);
+    const proxyTesting = Boolean(modal.proxyTesting);
+    const supportsProxy = supportsAccountProxy(platform);
+    const targetProviderId = modal.kind === "add" ? modal.providerId : null;
+    const targetProvider = targetProviderId
+      ? (state.providers.find((p) => p.id === targetProviderId) ?? provider)
+      : provider;
+    const title = creating
+      ? t("新增 {0} 账号", escapeHtml(localizeProviderShortName(targetProvider)))
+      : t("账号设置");
+    const aliasPlaceholder = creating
+      ? t("备注名称（留空则自动获取登录邮箱）")
+      : t("备注名称（留空保留原备注）");
+    const testRes = modal.proxyTestResult;
+    const renameAcc = modal.kind === "rename" ? modal.account : null;
+    const currentAcc = renameAcc
+      ? (state.accounts.find(
+          (a) => a.providerId === renameAcc.providerId && a.uuid === renameAcc.uuid
+        ) ?? renameAcc)
+      : null;
+    const cookieInfo = currentAcc ? formatCookieExpiry(currentAcc) : null;
+    const accountModal = modal;
+    const pools = state.proxyPools ?? [];
+    const selectedPool = accountModal.proxyPoolIdDraft
+      ? pools.find((pl) => pl.id === accountModal.proxyPoolIdDraft) ?? null
+      : null;
+    const poolNodeOptions = selectedPool
+      ? [
+          ...(selectedPool.subscriptionNodes ?? [])
+            .filter((n) => n.enabled)
+            .map((n) => ({
+              id: n.id,
+              label: `[${n.protocol.toUpperCase()}] ${n.name}`,
+            })),
+          ...selectedPool.proxies.map((p) => ({
+            id: `manual:${p}`,
+            label: t("[手动] {0}", p),
+          })),
+        ]
+      : [];
+    // GEN-26 (audit K5 + fold-in #14): this form is a PAGE now, not a
+    // desktop form squeezed into a sheet. Beginner-first: the first
+    // screen carries only the display name; everything technical
+    // (proxy, location, timezone, cookie import) sits behind the
+    // "Lanjutan" fold — collapsed in the ADD flow, open in the EDIT
+    // flow — and the chip parades became single picker selects.
+    const advOpen = hiveAcctAdvOpen ?? !creating;
+    const idCardHtml =
+      !creating && currentAcc
+        ? (() => {
+            const pct = hivePctFromAccount(currentAcc);
+            const plan = currentAcc.quotaDetail
+              ? tBackend(currentAcc.quotaDetail.planLabel)
+              : "";
+            const sub = [
+              escapeHtml(localizeProviderName(targetProvider)),
+              plan ? escapeHtml(plan) : "",
+              pct !== null ? `${pct}% ${t("剩余")}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return `
+          <div class="hive-acc-idcard">
+            ${renderHexAvatarHtml({
+              pct,
+              status: hiveQuotaStatus(currentAcc, resolveAccountPresence(state, currentAcc), resolveQuotaState(currentAcc)),
+              imgUrl: resolveAccountAvatarUrl(currentAcc),
+              providerId: currentAcc.providerId,
+              initial: computeAvatarText(currentAcc),
+              size: "lg",
+              blobSeed: currentAcc.uuid,
+              blobColor: hiveAccountColor(currentAcc),
+            })}
+            <div class="hive-acc-idmeta">
+              <div class="hive-acc-idname">${escapeHtml(localizeAccountAlias(currentAcc.alias))}</div>
+              <div class="hive-acc-idsub">${sub}</div>
+            </div>
+          </div>`;
+          })()
+        : "";
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card hive-sheet-card hive-acct-page">
+          <div class="hive-acct-topbar">
+            <button id="hive-acct-back-btn" class="hive-acct-back" type="button" aria-label="${tHtml("返回")}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div class="modal-title">${title}</div>
+          </div>
+          ${idCardHtml}
+          <label class="modal-desc" for="modal-alias-input">${tHtml("备注名称")}</label>
+          <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
+          <button id="hive-acct-adv-toggle" class="hive-adv-row" type="button" aria-expanded="${advOpen ? "true" : "false"}">
+            <span>${tHtml("高级")}</span>
+            <span class="hive-adv-chev" aria-hidden="true">${advOpen ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`}</span>
+          </button>
+          <div class="hive-adv-body" ${advOpen ? "" : "hidden"}>
+          ${supportsProxy ? `
+            ${pools.length > 0 ? `
+              <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
+              <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+                <option value="" ${!selectedPool ? "selected" : ""}>${tHtml("不使用代理池（独立代理 / 系统直连）")}</option>
+                ${pools
+                  .map(
+                    (pl) =>
+                      `<option value="${escapeHtml(pl.id)}" ${accountModal.proxyPoolIdDraft === pl.id ? "selected" : ""}>${tHtml("代理池 · {0}", escapeHtml(pl.name))}</option>`
+                  )
+                  .join("")}
+              </select>
+            ` : ""}
+            ${
+              selectedPool
+                ? `
+                  <label class="modal-desc" for="modal-proxy-pool-node-select">${tHtml("池内指定节点（可选，默认按账号自动分散）")}</label>
+                  <div class="proxy-input-row">
+                    <select id="modal-proxy-pool-node-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+                      <option value="" ${!accountModal.proxyPoolNodeIdDraft ? "selected" : ""}>${tHtml("自动分配（故障自动切换）")}</option>
+                      ${poolNodeOptions
+                        .map(
+                          (opt) =>
+                            `<option value="${escapeHtml(opt.id)}" ${accountModal.proxyPoolNodeIdDraft === opt.id ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
+                        )
+                        .join("")}
+                    </select>
+                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
+                  </div>
+                `
+                : `
+                  <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / SOCKS5，留空使用系统网络）")}</label>
+                  <div class="proxy-input-row">
+                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="cth. http://127.0.0.1:7890" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
+                  </div>
+                  ${
+                    !isMobilePlatform(state.platform)
+                      ? `
+                        <label class="modal-check-row">
+                          <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
+                          <span>${tHtml("经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）")}</span>
+                        </label>
+                        ${
+                          modal.proxyViaRelayDraft
+                            ? `<div class="modal-hint">${
+                                state.settings.relayProxy?.enabled
+                                  ? tHtml("当前已启用前置线路；开启后本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。")
+                                  : tHtml("尚未在「代理池」中启用全局前置线路；请先在右上角「代理池」设置并开启前置中转。")
+                              }</div>`
+                            : ""
+                        }
+                      `
+                      : ""
+                  }
+                `
+            }
+            ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
+            ${
+              selectedPool
+                ? `<div class="modal-hint">${tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")}</div>`
+                : `<details class="hive-hint-details">
+            <summary>${tHtml("代理模板说明")}</summary>
+            <div class="modal-hint">${tHtml(
+              "仅作用于内嵌页面与协议直连（外部浏览器与更新检查不走此代理）；支持 Resin 粘性模板 {0}、{1}、{2}。",
+              "<code>{account}</code>",
+              "<code>{provider}</code>",
+              "<code>{short_uuid}</code>"
+            )}</div>
+          </details>`
+            }
+          ` : ""}
+          ${supportsProxy ? `
+          <label class="modal-desc" for="modal-location-select">${tHtml("Lokasi akun (untuk fitur yang dibatasi wilayah, misalnya video Muse)")}</label>
+          <select id="modal-location-select" class="modal-input modal-select" ${saving ? "disabled" : ""}>
+            ${LOCATION_PRESETS.map(
+              (p) =>
+                `<option value="${escapeHtml(p.id)}" ${(accountModal.locationDraft ?? "") === p.id ? "selected" : ""}>${escapeHtml(t(p.label))}</option>`
+            ).join("")}
+          </select>
+          <div class="modal-hint">${tHtml("Lokasi mengarahkan sesi akun ini lewat node proxy di wilayah itu dan menyelaraskan zona waktunya.")}</div>
+          <details class="hive-hint-details">
+            <summary>${tHtml("地区评估说明")}</summary>
+            <div class="modal-hint">${tHtml("Wilayah dinilai per sesi: setelah menyimpan, buka sesi web akun ini dan login ulang, lalu periksa apakah fiturnya muncul. Jika Muse membatasi fitur berdasarkan wilayah akun (bukan alamat jaringan), batas itu akan tetap ada.")}</div>
+          </details>
+          ${
+            (accountModal.locationDraft ?? "") && !selectedPool
+              ? `<div class="modal-hint">${tHtml("Pilih pool proxy di atas dulu — lokasi akan memilih node wilayahnya di pool itu secara otomatis. Tanpa pool, lokasi hanya menyelaraskan zona waktu.")}</div>`
+              : (accountModal.locationDraft ?? "") &&
+                  selectedPool &&
+                  !accountModal.proxyPoolNodeIdDraft
+                ? `<div class="modal-hint">${tHtml("Tidak ada node bernama wilayah itu di pool terpilih — pilih node tujuannya secara manual pada daftar node di atas.")}</div>`
+                : ""
+          }
+          ` : ""}
+          <label class="modal-desc" for="modal-timezone-select">${tHtml("时区")}</label>
+          <select id="modal-timezone-select" class="modal-input modal-select" ${saving ? "disabled" : ""}>
+            ${TIMEZONE_PRESETS.map(
+              (p) =>
+                `<option value="${escapeHtml(p.value)}" ${accountModal.timezoneDraft === p.value ? "selected" : ""}>${escapeHtml(t(p.label))}</option>`
+            ).join("")}
+            ${accountModal.timezoneDraft && !TIMEZONE_PRESETS.some((p) => p.value === accountModal.timezoneDraft) ? `<option value="${escapeHtml(accountModal.timezoneDraft)}" selected>${escapeHtml(accountModal.timezoneDraft)}</option>` : ""}
+          </select>
+          <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+          <div class="modal-hint">${tHtml("Pilih dari daftar, atau tulis zona IANA sendiri di kolom bawahnya. Kosong = ikuti sistem.")}</div>
+          ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse") ? `
+            <label class="modal-check-row">
+              <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
+              <span>${tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
+            </label>
+          ` : ""}
+          ${!creating && currentAcc && relayDirectSupported(currentAcc, state) ? `
+            <label class="modal-check-row">
+              <input id="modal-relay-toggle" class="setting-checkbox" type="checkbox" ${currentAcc.relayDirectEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+              <span>${tHtml("Direct (Relay) untuk Gemini")} <span class="hive-relay-badge">${tHtml("Eksperimen")}</span></span>
+            </label>
+            <div class="modal-hint">${tHtml("Mengobrol lewat halaman web Gemini yang dibuka di latar belakang. Lebih lambat dari mode Web dan bisa berhenti kalau Google minta verifikasi.")}</div>
+          ` : ""}
+          <div class="cookie-import-section">
+            <label class="modal-desc" for="modal-cookie-import-input">${creating ? t("导入 Cookie（可选，支持从 Chrome 等浏览器登录后粘贴）") : t("导入 Cookie（支持从 Chrome 等浏览器登录后粘贴）")}</label>
+            <textarea id="modal-cookie-import-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie 请求头（a=1; b=2）、Netscape cookies.txt 或浏览器导出的 JSON 数组...")}" ${saving ? "disabled" : ""}>${escapeHtml(modal.cookieDraft ?? "")}</textarea>
+            ${creating ? `
+              <div class="modal-hint">${tHtml("留空则创建后手动登录；粘贴 Cookie 后点击「创建并打开」将直接导入并登录。")}</div>
+            ` : `
+              <div class="cookie-import-actions">
+                <span class="modal-hint">${tHtml("适用于 Google OAuth 无法在内置窗口直接登录的场景；导入后自动刷新当前账号。")}</span>
+                <button id="modal-import-cookie-btn" class="btn mini-test-btn" type="button" ${saving || modal.cookieImporting ? "disabled" : ""}>${modal.cookieImporting ? t("导入中...") : t("导入 Cookie")}</button>
+              </div>
+            `}
+          </div>
+          </div>
+          ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
+          ${!creating && currentAcc ? (() => {
+            // GEN-21: per-account usage breakdown, OpenBot
+            // context-usage style — every row is real account state
+            // (quota detail from the provider probe, cookie expiry,
+            // chat mode); rows without data are omitted, never faked.
+            const qd = currentAcc.quotaDetail;
+            const remain = hivePctFromAccount(currentAcc);
+            const idc = hiveAccountColor(currentAcc);
+            const bar = (label: string, pct: number | null, color: string, val: string) =>
+              pct === null
+                ? ""
+                : `<div class="hive-usage-row"><span class="hive-usage-label">${escapeHtml(label)}</span><span class="hive-usage-track"><span class="hive-usage-fill" style="width:${Math.max(0, Math.min(100, pct))}%;background:${color}"></span></span><span class="hive-usage-val">${escapeHtml(val)}</span></div>`;
+            const rows =
+              bar(t("剩余额度"), remain, idc, remain !== null ? `${remain}%` : "") +
+              (qd
+                ? bar(
+                    tBackend(qd.planLabel) || t("套餐"),
+                    qd.planUsedPercent,
+                    "#f5a623",
+                    qd.planValue ? tBackend(qd.planValue) : qd.planUsedPercent !== null ? `${Math.round(qd.planUsedPercent)}%` : "",
+                  ) +
+                  bar(
+                    qd.extraLabel ? tBackend(qd.extraLabel) : t("额外额度"),
+                    qd.extraUsedPercent,
+                    "#e86f3a",
+                    qd.extraValue ? tBackend(qd.extraValue) : qd.extraUsedPercent !== null ? `${Math.round(qd.extraUsedPercent)}%` : "",
+                  )
+                : "");
+            if (!rows) return "";
+            return `<div class="hive-usage-box"><div class="hive-usage-head">${tHtml("额度明细")}</div>${rows}${qd?.planSubtext ? `<div class="hive-usage-note">${escapeHtml(tBackend(qd.planSubtext))}</div>` : ""}${cookieInfo ? `<div class="hive-usage-note">${escapeHtml(cookieInfo.shortText)}</div>` : ""}</div>`;
+          })() : ""}
+          ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+          <div class="modal-footer">
+            ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button>${isMobilePlatform(state.platform) ? `<button id="modal-pin-shortcut-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Sematkan ke layar utama")}</button>` : ""}${currentAcc.providerId === "muse" ? `<button id="modal-sync-web-history-btn" class="btn" type="button" ${saving || modal.webHistorySyncing ? "disabled" : ""}>${modal.webHistorySyncing ? t("同步中…") : tHtml("同步网页历史")}</button>` : ""}</div>` : ""}
+          </div>
+          <div class="hive-acct-actionbar">
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存"))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "group") {
+    const gModal = modal;
+    const editing = Boolean(gModal.group);
+    const saving = Boolean(gModal.saving);
+    const extAgents = state.externalAgents ?? [];
+    const eligibleCount =
+      state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
+    const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
+
+    const providerGroupsHtml = state.providers
+      .filter((p) => p.enabled)
+      .map((p) => {
+        const accs = state.accounts.filter((a) => {
+          if (a.providerId !== p.id) return false;
+          if (isAccountGroupEligible(state, a)) return true;
+          return Boolean(
+            editing &&
+              a.authState !== "logged_out" &&
+              gModal.selectedMembers.some((m) => m.providerId === a.providerId && m.uuid === a.uuid)
+          );
+        });
+        if (accs.length === 0) return "";
+        return `
+          <div class="group-picker-section">
+            <div class="group-picker-provider">${renderProviderLogo(p, "group-picker-plogo")}<span>${escapeHtml(localizeProviderShortName(p))}</span></div>
+            <div class="group-member-list">
+              ${accs
+                .map((acc) => {
+                  const checked = gModal.selectedMembers.some(
+                    (m) => m.providerId === acc.providerId && m.uuid === acc.uuid
+                  );
+                  const cookieHint = formatCookieExpiry(acc);
+                  return `
+                    <button
+                      class="group-member-option ${checked ? "selected" : ""}"
+                      data-toggle-group-member="1"
+                      data-member-provider="${escapeHtml(acc.providerId)}"
+                      data-member-uuid="${escapeHtml(acc.uuid)}"
+                      type="button"
+                      ${saving ? "disabled" : ""}
+                    >
+                      <span class="group-check-box">${checked ? "✓" : ""}</span>
+                      ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
+                      <span class="group-option-meta">
+                        <span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                        ${cookieHint ? `<span class="group-option-sub">${escapeHtml(cookieHint.shortText)}</span>` : ""}
+                      </span>
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `;
+      })
+      .filter(Boolean)
+      .join("");
+
+    const extKindGroups: Array<{ kind: ExternalAgentKind; title: string; pid: "api" | "cli" }> = [
+      { kind: "openai_api", title: "OpenAI API", pid: "api" },
+      { kind: "local_cli", title: t("本地 CLI"), pid: "cli" },
+    ];
+    const externalGroupHtml = extKindGroups
+      .map(({ kind, title, pid }) => {
+        const list = extAgents.filter((e) => e.kind === kind);
+        if (list.length === 0) return "";
+        return `
+          <div class="group-picker-section">
+            <div class="group-picker-provider"><span>${escapeHtml(title)}</span><span class="group-provider-tag">${tHtml("直连")}</span></div>
+            <div class="group-member-list">
+              ${list
+                .map((ext) => {
+                  const checked = gModal.selectedMembers.some(
+                    (m) => m.providerId === pid && m.uuid === ext.id
+                  );
+                  const sub =
+                    ext.kind === "openai_api"
+                      ? ext.model
+                      : ext.command;
+                  return `
+                    <button
+                      class="group-member-option ${checked ? "selected" : ""}"
+                      data-toggle-group-member="1"
+                      data-member-provider="${pid}"
+                      data-member-uuid="${escapeHtml(ext.id)}"
+                      type="button"
+                      ${saving ? "disabled" : ""}
+                    >
+                      <span class="group-check-box">${checked ? "✓" : ""}</span>
+                      ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                      <span class="group-option-meta">
+                        <span class="group-option-name">${escapeHtml(ext.name)}</span>
+                        <span class="group-option-sub">${escapeHtml(sub)}</span>
+                      </span>
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `;
+      })
+      .filter(Boolean)
+      .join("");
+
+    const pickerContent = `${providerGroupsHtml}${externalGroupHtml}`;
+    const hintText = formatGroupPickerHint(
+      eligibleCount,
+      ineligibleCount,
+      gModal.selectedMembers.length,
+      Boolean(pickerContent)
+    );
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-modal-card">
+          <div class="modal-title">${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</div>
+          <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
+          <div class="group-picker-head-row">
+            <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
+            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
+          </div>
+          <div class="group-member-picker">
+            ${pickerContent || `<div class="group-picker-empty">${tHtml("当前没有可用成员，可登录网页或点击右上角添加 API / CLI")}</div>`}
+          </div>
+          <div id="modal-group-hint" class="modal-hint">${escapeHtml(hintText)}</div>
+          ${gModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(gModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving || gModal.selectedMembers.length === 0 ? "disabled" : ""}>${saving ? (editing ? t("保存中...") : t("创建中...")) : (editing ? t("保存") : t("创建群聊"))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "group-knowledge") {
+    const kModal = modal;
+    const saving = Boolean(kModal.saving);
+    const enabledCount = kModal.skillsDraft.filter((s) => s.enabled).length;
+    const latestGroup = state.groupChats.find((g) => g.id === kModal.group.id) ?? kModal.group;
+
+    let tabBody = "";
+    if (kModal.tab === "context") {
+      tabBody = `
+        <div class="modal-desc">${tHtml("所有被 @ 唤醒的成员在首次进入或配置变更后自动增量同步此上下文，API / CLI 成员每轮自动携带。")}</div>
+        <textarea
+          id="modal-group-context-input"
+          class="modal-textarea"
+          rows="8"
+          maxlength="8000"
+          placeholder="${tHtml("例如：项目采用 Tauri + Rust + TypeScript；核心约束是低内存；当前正在排查…")}"
+          ${saving ? "disabled" : ""}
+        >${escapeHtml(kModal.contextDraft)}</textarea>
+        <div class="modal-hint"><span id="modal-group-context-count">${kModal.contextDraft.length}</span>${tHtml("/8000 字符 · 也可点消息「沉淀上下文」或顶部「沉淀本轮结论」")}</div>
+      `;
+    } else if (kModal.tab === "skills") {
+      const presetsHtml = GROUP_SKILL_PRESETS.map((p, idx) => {
+        const added = kModal.skillsDraft.some((s) => s.name === p.name);
+        return `<button class="skill-preset-chip" data-add-skill-preset="${idx}" type="button" title="${escapeHtml(t(p.description))}" ${saving || added ? "disabled" : ""}>${added ? "✓" : "+"} ${escapeHtml(t(p.name))}</button>`;
+      }).join("");
+
+      const skillsHtml =
+        kModal.skillsDraft.length === 0
+          ? `<div class="group-picker-empty">${tHtml("暂未添加共享技能，可点击上方预设或下方自定义添加。")}</div>`
+          : kModal.skillsDraft
+              .map(
+                (s) => `
+              <div class="skill-card ${s.enabled ? "" : "disabled"}">
+                <div class="skill-card-head">
+                  <label class="skill-toggle-label">
+                    <input type="checkbox" data-toggle-skill-id="${escapeHtml(s.id)}" ${s.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+                    <span class="skill-card-name">${escapeHtml(s.name)}</span>
+                  </label>
+                  <div class="skill-card-ops">
+                    <button class="mini-btn" data-edit-skill-id="${escapeHtml(s.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
+                    <button class="mini-btn danger-text" data-delete-skill-id="${escapeHtml(s.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                  </div>
+                </div>
+                <div class="skill-card-desc">${escapeHtml(s.description || s.content)}</div>
+              </div>
+            `
+              )
+              .join("");
+
+      tabBody = `
+        <div class="skill-presets-row">
+          <span class="skill-presets-label">${tHtml("预设：")}</span>
+          ${presetsHtml}
+        </div>
+        <div class="skills-list">${skillsHtml}</div>
+        <div class="skill-editor-box">
+          <div class="skill-editor-title">${kModal.editingSkillId ? t("编辑共享技能") : t("添加自定义技能")}</div>
+          <input id="modal-skill-name-input" class="modal-input" maxlength="48" placeholder="${tHtml("技能名称（如：代码审查规范）")}" value="${escapeHtml(kModal.skillNameDraft)}" ${saving ? "disabled" : ""} />
+          <input id="modal-skill-desc-input" class="modal-input" maxlength="120" placeholder="${tHtml("简短说明（选填）")}" value="${escapeHtml(kModal.skillDescDraft)}" ${saving ? "disabled" : ""} />
+          <textarea id="modal-skill-content-input" class="modal-textarea" rows="3" maxlength="2000" placeholder="${tHtml("输入注入给各 AI 成员的技能指令原文…")}" ${saving ? "disabled" : ""}>${escapeHtml(kModal.skillContentDraft)}</textarea>
+          <div class="skill-editor-actions">
+            ${kModal.editingSkillId ? `<button id="modal-skill-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
+            <button id="modal-skill-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${kModal.editingSkillId ? t("更新技能") : t("+ 添加技能")}</button>
+          </div>
+        </div>
+      `;
+    } else if (kModal.tab === "roles") {
+      const roleRowsHtml = latestGroup.members
+        .map((m) => {
+          const meta = resolveMemberMeta(state, m);
+          const roleRec = kModal.rolesDraft.find((r) => sameAccountKey(r.member, m));
+          const curRole = roleRec?.role ?? "";
+          const curCueAgentUid = roleRec?.cueAgentUid ?? "";
+          const cueAgentsList =
+            !meta.isExternal && meta.acc?.providerId === "cue" ? (meta.acc.cueAgents ?? []) : [];
+          const cueRoleSelectHtml =
+            cueAgentsList.length > 0
+              ? `
+                <select
+                  class="modal-input modal-select role-cue-agent-select"
+                  data-role-cue-agent-provider="${escapeHtml(m.providerId)}"
+                  data-role-cue-agent-uuid="${escapeHtml(m.uuid)}"
+                  ${saving ? "disabled" : ""}
+                >
+                  <option value="" ${!curCueAgentUid ? "selected" : ""}>${tHtml("默认 Cue Agent（按群聊会话自动）")}</option>
+                  ${cueAgentsList
+                    .map(
+                      (ag) =>
+                        `<option value="${escapeHtml(ag.agentUid)}" ${curCueAgentUid === ag.agentUid ? "selected" : ""}>${tHtml("Cue 角色：{0}", escapeHtml(ag.name))}</option>`
+                    )
+                    .join("")}
+                </select>
+              `
+              : "";
+          const binding = !meta.isExternal
+            ? (latestGroup.threadBindings ?? []).find((tb) => sameAccountKey(tb.member, m))
+            : undefined;
+          let boundShort = "";
+          if (binding) {
+            try {
+              const u = new URL(binding.threadUrl);
+              boundShort = `${u.hostname}${u.pathname}`;
+            } catch {
+              boundShort = binding.threadUrl;
+            }
+          }
+          const bindingHtml = meta.isExternal
+            ? `<div class="role-thread-row"><span class="thread-stateless-tag">${tHtml("无状态直连（每轮携带完整上下文）")}</span></div>`
+            : binding
+              ? `
+                <div class="role-thread-row">
+                  <span class="thread-bound-pill" title="${escapeHtml(binding.threadUrl)}">${tHtml("已绑定专属会话 · {0}", escapeHtml(boundShort))}</span>
+                  <button class="mini-btn" data-reset-thread-provider="${escapeHtml(m.providerId)}" data-reset-thread-uuid="${escapeHtml(m.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("重置会话")}</button>
+                </div>
+              `
+              : `<div class="role-thread-row"><span class="thread-unbound-tag">${tHtml("首次发消息时自动创建专属会话（不污染日常聊天）")}</span></div>`;
+
+          return `
+            <div class="role-row">
+              <div class="role-member-meta">
+                ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext?.kind)}
+                <span class="role-member-name">${escapeHtml(meta.alias)}</span>
+                <span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>
+              </div>
+              <input
+                class="modal-input role-input"
+                maxlength="120"
+                data-role-provider="${escapeHtml(m.providerId)}"
+                data-role-uuid="${escapeHtml(m.uuid)}"
+                placeholder="${tHtml("成员分工（如：前端性能优化与交互评审）")}"
+                value="${escapeHtml(curRole)}"
+                ${saving ? "disabled" : ""}
+              />
+              ${cueRoleSelectHtml}
+              ${bindingHtml}
+            </div>
+          `;
+        })
+        .join("");
+
+      tabBody = `
+        <div class="modal-desc">${tHtml("配置各成员专属分工指令，并可查看/重置网页成员绑定的群聊独立会话 URL。")}</div>
+        <div class="role-list">${roleRowsHtml || `<div class="group-picker-empty">${tHtml("暂无成员")}</div>`}</div>
+      `;
+    } else {
+      const snap = kModal.adaptersSnap;
+      const chipsHtml = (snap?.adapters ?? [])
+        .map(
+          (a) =>
+            `<span class="adapter-chip" title="${escapeHtml(a.hostPatterns.join(", "))}">${escapeHtml(a.name)} (${escapeHtml(a.id)})</span>`
+        )
+        .join("");
+      tabBody = `
+        <div class="modal-desc">${tHtml("声明式网站适配器（内置 Muse / Hark 规则，可按需热覆盖选择器）与 Fetch/SSE 只读挂钩协同工作。")}</div>
+        <div class="adapter-chip-row">${chipsHtml || `<span class="modal-hint">${tHtml("正在读取规则…")}</span>`}</div>
+        <div class="modal-hint">${tHtml("覆盖规则文件（保存即热生效，无需重编译）：")}<code>${escapeHtml(snap?.overridePath ?? "site_adapters.json")}</code></div>
+        <textarea
+          id="modal-adapters-json-input"
+          class="modal-textarea code"
+          rows="7"
+          placeholder='${tHtml("可选：输入 JSON 数组覆盖内置规则，例如 [{\"id\":\"muse\",\"name\":\"Muse\",\"hostPatterns\":[\"muse.ai\"],\"composerSelectors\":[\"textarea\"]}]")}'
+          ${saving ? "disabled" : ""}
+        >${escapeHtml(kModal.adaptersJsonDraft)}</textarea>
+        <div class="skill-editor-actions">
+          <button id="modal-adapters-reset-btn" class="mini-btn" type="button" ${saving || !snap?.hasOverrides ? "disabled" : ""}>${tHtml("恢复内置默认")}</button>
+        </div>
+      `;
+    }
+
+    const confirmLabel =
+      kModal.tab === "adapters"
+        ? saving ? t("保存中...") : t("保存并热生效")
+        : saving ? t("保存中...") : t("保存配置");
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="modal-title">${tHtml("共享上下文 & 技能 · {0}", escapeHtml(latestGroup.name))}</div>
+          <div class="knowledge-tabs">
+            <button class="knowledge-tab ${kModal.tab === "context" ? "active" : ""}" data-knowledge-tab="context" type="button" ${saving ? "disabled" : ""}>${tHtml("共享上下文")}</button>
+            <button class="knowledge-tab ${kModal.tab === "skills" ? "active" : ""}" data-knowledge-tab="skills" type="button" ${saving ? "disabled" : ""}>${tHtml("共享技能 ({0})", enabledCount)}</button>
+            <button class="knowledge-tab ${kModal.tab === "roles" ? "active" : ""}" data-knowledge-tab="roles" type="button" ${saving ? "disabled" : ""}>${tHtml("分工 &amp; 会话")}</button>
+            <button class="knowledge-tab ${kModal.tab === "adapters" ? "active" : ""}" data-knowledge-tab="adapters" type="button" ${saving ? "disabled" : ""}>${tHtml("站点规则{0}", kModal.adaptersSnap?.hasOverrides ? " *" : "")}</button>
+          </div>
+          ${tabBody}
+          ${kModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(kModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${confirmLabel}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "external-agents") {
+    const eModal = modal;
+    const saving = Boolean(eModal.saving);
+    const agents = state.externalAgents ?? [];
+    const presetsHtml = EXTERNAL_AGENT_PRESETS.map(
+      (p, idx) =>
+        `<button class="skill-preset-chip" data-ext-preset-idx="${idx}" type="button" ${saving ? "disabled" : ""}>+ ${escapeHtml(t(p.label))}</button>`
+    ).join("");
+    const listHtml =
+      agents.length === 0
+        ? `<div class="group-picker-empty">${tHtml("暂未配置 API 或本地 CLI 成员，可点击下方预设或手动添加。")}</div>`
+        : agents
+            .map((ext) => {
+              const desc =
+                ext.kind === "openai_api"
+                  ? `${ext.model} · ${ext.baseUrl}`
+                  : `${ext.command} ${ext.args.join(" ")}`.trim();
+              return `
+                <div class="ext-agent-card">
+                  <div class="ext-agent-main">
+                    ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                    <div class="ext-agent-meta">
+                      <div class="ext-agent-name">${escapeHtml(ext.name)}</div>
+                      <div class="ext-agent-sub">${escapeHtml(desc)}</div>
+                    </div>
+                  </div>
+                  <div class="skill-card-ops">
+                    <button class="mini-btn primary-text" data-ext-direct-id="${escapeHtml(ext.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("单聊")}</button>
+                    <button class="mini-btn" data-edit-ext-id="${escapeHtml(ext.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
+                    <button class="mini-btn danger-text" data-delete-ext-id="${escapeHtml(ext.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+    const fieldsHtml =
+      eModal.formKind === "openai_api"
+        ? `
+          <input id="ext-agent-url-input" class="modal-input" maxlength="260" placeholder="${tHtml("Base URL（例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）")}" value="${escapeHtml(eModal.baseUrlDraft)}" ${saving ? "disabled" : ""} />
+          <input id="ext-agent-key-input" class="modal-input" maxlength="512" type="password" placeholder="${tHtml("API Key（本机 Ollama 可留空）")}" value="${escapeHtml(eModal.apiKeyDraft)}" ${saving ? "disabled" : ""} />
+          <input id="ext-agent-model-input" class="modal-input" maxlength="120" placeholder="${tHtml("模型名称（例如 gpt-4o / deepseek-chat / qwen2.5:14b）")}" value="${escapeHtml(eModal.modelDraft)}" ${saving ? "disabled" : ""} />
+        `
+        : `
+          <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("CLI 命令（例如 claude / codex / gemini）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
+          <input id="ext-agent-args-input" class="modal-input" maxlength="400" placeholder="${tHtml("命令参数，空格分隔（例如 -p 或 exec {prompt}；无 {prompt} 时走 stdin）")}" value="${escapeHtml(eModal.argsDraft)}" ${saving ? "disabled" : ""} />
+          <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("工作目录（选填，例如 /Users/name/project）")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
+        `;
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="modal-title">${tHtml("API / 本地 CLI 混合成员")}</div>
+          <div class="modal-desc">${tHtml("配置直连 OpenAI 兼容接口或本地 CLI（如 Claude Code / Codex），与网页端账号混编入同一个群聊。")}</div>
+          <div class="ext-agent-list">${listHtml}</div>
+          <div class="skill-presets-row">
+            <span class="skill-presets-label">${tHtml("快速填充：")}</span>
+            ${presetsHtml}
+          </div>
+          <div class="skill-editor-box">
+            <div class="ext-form-head">
+              <span class="skill-editor-title">${eModal.editingId ? t("编辑成员") : t("新增直连成员")}</span>
+              <div class="ext-kind-switch">
+                <button class="mini-btn ${eModal.formKind === "openai_api" ? "primary-text" : ""}" data-ext-kind="openai_api" type="button" ${saving ? "disabled" : ""}>OpenAI API</button>
+                <button class="mini-btn ${eModal.formKind === "local_cli" ? "primary-text" : ""}" data-ext-kind="local_cli" type="button" ${saving ? "disabled" : ""}>${tHtml("本地 CLI")}</button>
+              </div>
+            </div>
+            <input id="ext-agent-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("群聊显示名称（如：Claude-Code / DeepSeek）")}" value="${escapeHtml(eModal.nameDraft)}" ${saving ? "disabled" : ""} />
+            ${fieldsHtml}
+            <div class="skill-editor-actions">
+              ${eModal.editingId ? `<button id="ext-agent-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
+              <button id="ext-agent-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : eModal.editingId ? t("更新成员") : t("+ 保存成员")}</button>
+            </div>
+          </div>
+          ${eModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(eModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("完成")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "delete-group") {
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-title">${tHtml("删除群聊「{0}」", escapeHtml(modal.group.name))}</div>
+          <div class="modal-desc">${tHtml("将删除该群聊及本地群聊记录。各成员账号与原生网页历史不受影响。")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("确认删除")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "proxy-pool") {
+    const ppModal = modal;
+    const pools = state.proxyPools ?? [];
+    const saving = Boolean(ppModal.saving);
+    const testing = Boolean(ppModal.testing);
+    const subFetching = Boolean(ppModal.subFetching);
+    const busyPool = saving || testing || subFetching;
+    const editing = Boolean(ppModal.poolId);
+    const poolAccounts = state.accounts;
+    const providerMap = new Map(state.providers.map((p) => [p.id, localizeProviderShortName(p)]));
+    const isDesktop = !isMobilePlatform(platform);
+    const activeTab: "sub" | "manual" = isDesktop ? ppModal.sourceTab : "manual";
+    const testTargetProviderId = resolveProxyPoolTestProviderId(
+      ppModal.selectedAccounts,
+      provider.id,
+      activeTab === "sub",
+      state.providers
+    );
+    const testTargetShortName = providerMap.get(testTargetProviderId) ?? testTargetProviderId;
+    const manualCount = ppModal.proxiesDraft
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith("#")).length;
+    const filterTerms = ppModal.subFilterDraft
+      .split(/[|,，\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const matchesSubFilter = (name: string) =>
+      filterTerms.length === 0 || filterTerms.some((term) => name.toLowerCase().includes(term));
+    const visibleSubNodes = ppModal.subNodes.filter((n) => matchesSubFilter(n.name));
+    const enabledSubCount = ppModal.subNodes.filter((n) => n.enabled).length;
+    const hasSubLatencies = Object.keys(ppModal.subTestMap ?? {}).length > 0;
+    const renderSubLatency = (n: SubscriptionNode) => {
+      if (testing && n.enabled) {
+        return `<span class="pool-sub-latency pending">${tHtml("测速中")}</span>`;
+      }
+      const result = ppModal.subTestMap?.[n.id];
+      if (!result) return "";
+      if (result.ok) {
+        const cls = result.latencyMs < 300 ? "fast" : result.latencyMs <= 1000 ? "medium" : "slow";
+        return `<span class="pool-sub-latency ${cls}" title="${escapeHtml(result.message || `${result.latencyMs}ms`)}">${result.latencyMs}ms</span>`;
+      }
+      const shortErr = /403|451|受限|封锁|拦截/.test(result.message)
+        ? t("受限")
+        : /429|限流/.test(result.message)
+          ? t("限流")
+          : /407|鉴权/.test(result.message)
+            ? t("鉴权")
+            : /timeout|超时/i.test(result.message)
+              ? t("超时")
+              : t("失败");
+      return `<span class="pool-sub-latency err" title="${escapeHtml(result.message)}">${shortErr}</span>`;
+    };
+
+    const relayPool = ppModal.relayPoolIdDraft
+      ? pools.find((p) => p.id === ppModal.relayPoolIdDraft) ?? null
+      : null;
+    const relayPoolNodeOpts = relayPool
+      ? [
+          ...(relayPool.subscriptionNodes ?? [])
+            .filter((n) => n.enabled)
+            .map((n) => ({
+              id: n.id,
+              label: `[${n.protocol.toUpperCase()}] ${n.name}`,
+            })),
+          ...relayPool.proxies.map((p) => ({
+            id: `manual:${p}`,
+            label: t("[手动] {0}", p),
+          })),
+        ]
+      : [];
+    const relayBusy = Boolean(ppModal.relaySaving);
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card proxy-pool-modal">
+          <div class="modal-title">${tHtml("路由器代理池（多对多绑定）")}</div>
+          ${
+            isDesktop
+              ? `
+                <div class="relay-proxy-card">
+                  <div class="relay-proxy-head">
+                    <label class="relay-proxy-title-row">
+                      <input id="relay-enabled-checkbox" type="checkbox" ${ppModal.relayEnabledDraft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
+                      <span>${tHtml("全局前置线路代理（二级中转，免开本机系统代理）")}</span>
+                    </label>
+                    <button id="relay-save-btn" class="btn mini-test-btn" type="button" ${relayBusy ? "disabled" : ""}>${relayBusy ? t("保存中...") : t("保存前置线路")}</button>
+                  </div>
+                  <div class="relay-proxy-grid">
+                    <div>
+                      <label class="modal-desc" for="relay-pool-select">${tHtml("选择中转代理池或手填节点")}</label>
+                      <select id="relay-pool-select" class="modal-input modal-select" ${relayBusy ? "disabled" : ""}>
+                        <option value="" ${!relayPool ? "selected" : ""}>${tHtml("手填节点地址")}</option>
+                        ${pools
+                          .map(
+                            (p) =>
+                              `<option value="${escapeHtml(p.id)}" ${ppModal.relayPoolIdDraft === p.id ? "selected" : ""}>${tHtml("代理池 · {0}", escapeHtml(p.name))}</option>`
+                          )
+                          .join("")}
+                      </select>
+                    </div>
+                    ${
+                      relayPool
+                        ? `
+                          <div>
+                            <label class="modal-desc" for="relay-node-select">${tHtml("前置池内节点（可选）")}</label>
+                            <select id="relay-node-select" class="modal-input modal-select" ${relayBusy ? "disabled" : ""}>
+                              <option value="" ${!ppModal.relayNodeIdDraft ? "selected" : ""}>${tHtml("自动选择池内首个可用节点")}</option>
+                              ${relayPoolNodeOpts
+                                .map(
+                                  (opt) =>
+                                    `<option value="${escapeHtml(opt.id)}" ${ppModal.relayNodeIdDraft === opt.id ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
+                                )
+                                .join("")}
+                            </select>
+                          </div>
+                        `
+                        : `
+                          <div>
+                            <label class="modal-desc" for="relay-manual-url-input">${tHtml("手填节点地址")}</label>
+                            <input id="relay-manual-url-input" class="modal-input" maxlength="512" placeholder="http://127.0.0.1:7890 / socks5://..." value="${escapeHtml(ppModal.relayManualUrlDraft)}" autocomplete="off" spellcheck="false" ${relayBusy ? "disabled" : ""} />
+                          </div>
+                        `
+                    }
+                  </div>
+                  <label class="pool-bypass-tun-row" style="margin-top:0">
+                    <input id="relay-bypass-tun-checkbox" type="checkbox" ${ppModal.relayBypassTunDraft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
+                    <span>${tHtml("绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）")}</span>
+                  </label>
+                  ${ppModal.relayError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.relayError))}</div>` : ""}
+                  ${ppModal.relaySavedMsg ? `<div class="relay-proxy-status">${escapeHtml(tBackend(ppModal.relaySavedMsg))}</div>` : ""}
+                </div>
+              `
+              : ""
+          }
+          <div class="pool-tabs-row">
+            ${pools
+              .map((p) => {
+                const cnt = p.proxies.length + (p.subscriptionNodes ?? []).filter((n) => n.enabled).length;
+                return `<button class="pool-tab-btn ${ppModal.poolId === p.id ? "active" : ""}" data-select-pool="${escapeHtml(p.id)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.name)} <span>(${cnt})</span></button>`;
+              })
+              .join("")}
+            <button id="pool-new-tab-btn" class="pool-tab-btn ${!ppModal.poolId ? "active" : ""}" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 新建池")}</button>
+          </div>
+          <div class="proxy-pool-grid">
+            <div class="proxy-pool-col">
+              <label class="modal-desc" for="pool-name-input">${tHtml("代理池名称")}</label>
+              <input id="pool-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("例如：美西住宅池")}" value="${escapeHtml(ppModal.nameDraft)}" ${saving ? "disabled" : ""} />
+              <div class="pool-source-box">
+                <div class="pool-source-header">
+                  ${
+                    isDesktop
+                      ? `
+                        <div class="pool-source-tabs" role="tablist">
+                          <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("订阅节点")} <span>(${enabledSubCount})</span></button>
+                          <button class="pool-source-tab ${activeTab === "manual" ? "active" : ""}" data-pool-source-tab="manual" type="button" role="tab" aria-selected="${activeTab === "manual"}" ${busyPool ? "disabled" : ""}>${tHtml("手动节点")} <span id="pool-manual-count">(${manualCount})</span></button>
+                        </div>
+                      `
+                      : `<span class="modal-desc">${tHtml("手动节点列表（HTTP / SOCKS5）")}</span>`
+                  }
+                  <button id="pool-test-btn" class="btn mini-test-btn" type="button" title="${escapeHtml(t("按「{0}」入口真实测速", testTargetShortName))}" ${busyPool ? "disabled" : ""}>${testing ? t("测速中...") : t("测速")}</button>
+                </div>
+                ${
+                  activeTab === "sub"
+                    ? `
+                      <div class="sync-inline-row">
+                        <input id="pool-sub-url-input" class="modal-input" maxlength="2048" placeholder="${tHtml("粘贴机场订阅链接（Clash / Base64）或 vless:// / ss:// 节点链接")}" value="${escapeHtml(ppModal.subUrlDraft)}" autocomplete="off" spellcheck="false" ${busyPool ? "disabled" : ""} />
+                        <button id="pool-sub-fetch-btn" class="btn mini-test-btn" type="button" ${busyPool ? "disabled" : ""}>${subFetching ? t("解析中...") : t("拉取解析")}</button>
+                      </div>
+                      ${
+                        ppModal.subError
+                          ? `<div class="update-error-box pool-sub-error" role="alert">${escapeHtml(tBackend(ppModal.subError))}</div>`
+                          : ""
+                      }
+                      ${
+                        ppModal.subNodes.length > 0
+                          ? `
+                            <div class="sync-inline-row pool-sub-filter-row">
+                              <input id="pool-sub-filter-input" class="modal-input" maxlength="80" placeholder="${tHtml("按地区/关键词过滤，如：美国|日本|新加坡")}" value="${escapeHtml(ppModal.subFilterDraft)}" ${busyPool ? "disabled" : ""} />
+                              <button id="pool-sub-select-matched-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅选匹配")}</button>
+                              <button id="pool-sub-select-all-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("全选")}</button>
+                              <button id="pool-sub-clear-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("清空")}</button>
+                              ${hasSubLatencies ? `<button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
+                            </div>
+                            <div class="pool-sub-list">
+                              ${
+                                visibleSubNodes.length === 0
+                                  ? `<div class="modal-hint">${tHtml("无匹配「{0}」的节点", escapeHtml(ppModal.subFilterDraft))}</div>`
+                                  : visibleSubNodes
+                                      .map(
+                                        (n) => `
+                                      <label class="pool-sub-item ${n.enabled ? "checked" : ""}">
+                                        <input type="checkbox" data-sub-node-id="${escapeHtml(n.id)}" ${n.enabled ? "checked" : ""} ${busyPool ? "disabled" : ""} />
+                                        <span class="pool-proto-tag">${escapeHtml(n.protocol.toUpperCase())}</span>
+                                        <span class="pool-sub-name" title="${escapeHtml(`${n.server}:${n.port}`)}">${escapeHtml(n.name)}</span>
+                                        ${renderSubLatency(n)}
+                                      </label>
+                                    `
+                                      )
+                                      .join("")
+                              }
+                            </div>
+                          `
+                          : `<div class="modal-hint">${tHtml("支持 vmess / vless / ss / trojan / hysteria2 / tuic。仅监听本机随机端口供绑定账号使用，不改系统代理。")}</div>`
+                      }
+                    `
+                    : `
+                      <textarea id="pool-proxies-input" class="modal-input pool-textarea" rows="4" placeholder="http://{account}:TOKEN@127.0.0.1:2260&#10;http://127.0.0.1:17891-17895&#10;socks5://user:pass@1.2.3.4:1080" spellcheck="false" ${saving ? "disabled" : ""}>${escapeHtml(ppModal.proxiesDraft)}</textarea>
+                      ${
+                        ppModal.testResults && ppModal.testResults.length > 0
+                          ? `<div class="pool-test-list">
+                              ${ppModal.testResults
+                                .map(
+                                  (r) =>
+                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(r.message)}</span></div>`
+                                )
+                                .join("")}
+                            </div>`
+                          : ""
+                      }
+                    `
+                }
+              </div>
+              <label class="modal-desc" for="pool-timezone-input">${tHtml("联动默认时区（可选）")}</label>
+              <input id="pool-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("如 America/Los_Angeles（新绑定账号自动应用）")}" value="${escapeHtml(ppModal.timezoneDraft)}" ${saving ? "disabled" : ""} />
+              <div class="preset-chips">
+                ${TIMEZONE_PRESETS.map(
+                  (p) =>
+                    `<button class="preset-chip" data-pool-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
+                ).join("")}
+              </div>
+              <label class="pool-bypass-tun-row">
+                <input id="pool-bypass-tun-checkbox" type="checkbox" ${ppModal.bypassTunDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+                <span>${tHtml("绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）")}</span>
+              </label>
+            </div>
+            <div class="proxy-pool-col">
+              <div class="pool-label-row">
+                <span class="modal-desc">${tHtml("批量绑定账号（已选 {0} / {1}）", ppModal.selectedAccounts.length, poolAccounts.length)}</span>
+                <div class="pool-quick-actions">
+                  <button id="pool-select-all-btn" class="mini-link-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("全选")}</button>
+                  <button id="pool-select-unassigned-btn" class="mini-link-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("仅未配代理")}</button>
+                  <button id="pool-clear-select-btn" class="mini-link-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("清空")}</button>
+                </div>
+              </div>
+              <div class="pool-account-list">
+                ${
+                  poolAccounts.length === 0
+                    ? `<div class="modal-hint">${tHtml("暂无可绑定账号")}</div>`
+                    : poolAccounts
+                        .map((acc) => {
+                          const checked = ppModal.selectedAccounts.some((k) => isSameKey(k, acc));
+                          const pShort = providerMap.get(acc.providerId) ?? acc.providerId;
+                          const currentPoolObj = ppModal.poolId
+                            ? pools.find((p) => p.id === ppModal.poolId)
+                            : undefined;
+                          const pinnedName =
+                            acc.proxyPoolId === ppModal.poolId && currentPoolObj
+                              ? resolvePoolNodeDisplayName(currentPoolObj, acc.proxyPoolNodeId)
+                              : null;
+                          const otherPool =
+                            acc.proxyPoolId && acc.proxyPoolId !== ppModal.poolId
+                              ? pools.find((p) => p.id === acc.proxyPoolId)?.name
+                              : null;
+                          const badge = otherPool
+                            ? `<span class="pool-acc-tag">${tHtml("池:{0}", escapeHtml(otherPool))}</span>`
+                            : pinnedName
+                              ? `<span class="pool-acc-tag" title="${tHtml("已在账号设置中固定此节点")}">${tHtml("固定:{0}", escapeHtml(pinnedName))}</span>`
+                              : acc.proxyUrl
+                                ? `<span class="pool-acc-tag">${tHtml("独立代理")}</span>`
+                                : "";
+                          return `
+                            <label class="pool-account-item ${checked ? "checked" : ""}">
+                              <input type="checkbox" data-pool-account-provider="${escapeHtml(acc.providerId)}" data-pool-account-uuid="${escapeHtml(acc.uuid)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
+                              <span class="pool-acc-tag">${escapeHtml(pShort)}</span>
+                              <span class="pool-acc-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                              ${badge}
+                            </label>
+                          `;
+                        })
+                        .join("")
+                }
+              </div>
+              <div class="modal-hint">${tHtml(
+                "支持端口区间与 Resin 粘性会话模板：用户名可用 {0}（自动派生为 {1}）、{2}、{3}、{4}。故障时自动切换池内节点，全部不可用时拦截保护不走直连。",
+                "<code>{account}</code>",
+                `<code>${tHtml("平台.账号ID")}</code>`,
+                "<code>{provider}</code>",
+                "<code>{short_uuid}</code>",
+                "<code>{alias}</code>"
+              )}</div>
+            </div>
+          </div>
+          ${ppModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            ${editing ? `<button id="pool-delete-btn" class="btn danger-outline left-action" type="button" ${saving ? "disabled" : ""}>${tHtml("删除此池")}</button>` : ""}
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存并应用")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "custom-provider") {
+    const cpModal = modal;
+    const saving = Boolean(cpModal.saving);
+    const customList: CustomProviderRecord[] = state.customProviders ?? [];
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="modal-title">${tHtml("自定义隔离网页站点")}</div>
+          <div class="modal-desc">${tHtml("添加任意 AI 网站（需 HTTPS），享受多号 Cookie 隔离与独立代理路由。")}</div>
+          <div class="skill-presets-row custom-site-presets">
+            <span class="skill-presets-label">${tHtml("常用站点预设：")}</span>
+            ${CUSTOM_SITE_PRESETS.map(
+              (preset, idx) =>
+                `<button class="preset-chip" data-custom-site-preset="${idx}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(preset.name)}</button>`
+            ).join("")}
+          </div>
+          <div class="skill-editor-box">
+            <div class="sync-inline-row">
+              <input id="custom-site-name" class="modal-input" maxlength="32" placeholder="${tHtml("站点名称（如 ChatGPT）")}" value="${escapeHtml(cpModal.nameDraft)}" ${saving ? "disabled" : ""} />
+              <input id="custom-site-short" class="modal-input" maxlength="12" placeholder="${tHtml("简称（如 GPT）")}" value="${escapeHtml(cpModal.shortNameDraft)}" ${saving ? "disabled" : ""} />
+            </div>
+            <input id="custom-site-url" class="modal-input" maxlength="256" placeholder="${tHtml("入口网址（如 https://chatgpt.com/）")}" value="${escapeHtml(cpModal.entryUrlDraft)}" ${saving ? "disabled" : ""} />
+            <details class="hive-acct-more" ${cpModal.allowedHostsDraft ? "open" : ""}>
+              <summary>${tHtml("高级")}</summary>
+              <input id="custom-site-hosts" class="modal-input" maxlength="256" placeholder="${tHtml("附加 OAuth 登录域名（逗号分隔，如 accounts.google.com，可选）")}" value="${escapeHtml(cpModal.allowedHostsDraft)}" ${saving ? "disabled" : ""} />
+            </details>
+            <div class="skill-editor-actions">
+              <button id="custom-site-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("添加中...") : t("+ 添加自定义站点")}</button>
+            </div>
+          </div>
+          ${
+            customList.length > 0
+              ? `<div class="ext-agent-list">
+                  ${customList
+                    .map(
+                      (cp) => `
+                    <div class="ext-agent-item">
+                      <div class="ext-agent-main">
+                        <div class="ext-agent-title">
+                          <span>${escapeHtml(cp.name)}</span>
+                          <span class="group-provider-tag" style="background:${customProviderBadgeColor(cp.id)};color:#fff">${escapeHtml(cp.shortName)}</span>
+                        </div>
+                        <div class="ext-agent-sub">${escapeHtml(cp.entryUrl)}</div>
+                      </div>
+                      <button class="mini-btn danger" data-delete-custom-provider="${escapeHtml(cp.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                    </div>
+                  `
+                    )
+                    .join("")}
+                </div>`
+              : `<div class="modal-hint">${tHtml("暂未添加自定义站点")}</div>`
+          }
+          ${cpModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(cpModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("完成")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "prompt-templates") {
+    const tModal = modal;
+    const saving = Boolean(tModal.saving);
+    const templates: PromptTemplate[] = state.promptTemplates ?? [];
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="modal-title">${tHtml("Prompt 快捷指令模板")}</div>
+          <div class="modal-desc">${tHtml("在直聊或群聊输入框键入")} <code>/</code> ${tHtml("即可按指令缩写过滤并一键插入模板内容。")}</div>
+          <div class="tpl-list">
+            ${
+              templates.length === 0
+                ? `<div class="modal-hint">${tHtml("暂无模板，可在下方新增。")}</div>`
+                : templates
+                    .map(
+                      (t) => `
+                    <div class="tpl-item">
+                      <div class="tpl-item-main">
+                        <div class="tpl-item-head">
+                          <code class="tpl-shortcut">/${escapeHtml(t.shortcut)}</code>
+                          <span class="tpl-title">${escapeHtml(t.title)}</span>
+                        </div>
+                        <div class="tpl-preview">${escapeHtml(t.content)}</div>
+                      </div>
+                      <div class="tpl-item-ops">
+                        <button class="mini-btn" data-edit-tpl-id="${escapeHtml(t.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
+                        <button class="mini-btn danger" data-delete-tpl-id="${escapeHtml(t.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join("")
+            }
+          </div>
+          <div class="skill-editor-box">
+            <div class="ext-form-head">
+              <span class="skill-editor-title">${tModal.editingId ? t("编辑模板") : t("新增模板")}</span>
+            </div>
+            <div class="sync-inline-row">
+              <input id="tpl-shortcut-input" class="modal-input" maxlength="24" placeholder="${tHtml("指令缩写（如 sum / tr / code）")}" value="${escapeHtml(tModal.shortcutDraft)}" ${saving ? "disabled" : ""} />
+              <input id="tpl-title-input" class="modal-input" maxlength="40" placeholder="${tHtml("模板名称（如 总结要点）")}" value="${escapeHtml(tModal.titleDraft)}" ${saving ? "disabled" : ""} />
+            </div>
+            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="2000" placeholder="${tHtml("输入提示词正文内容…")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
+            <div class="skill-editor-actions">
+              ${tModal.editingId ? `<button id="tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
+              <button id="tpl-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : tModal.editingId ? t("保存修改") : t("+ 新增模板")}</button>
+            </div>
+          </div>
+          ${tModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(tModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("完成")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "dashboard") {
+    const dModal = modal;
+    const enabledProvs = state.providers.filter((p) => p.enabled);
+    const enabledSet = new Set(enabledProvs.map((p) => p.id));
+    const provMap = new Map(enabledProvs.map((p) => [p.id, p]));
+    const allAccs = state.accounts.filter((a) => enabledSet.has(a.providerId));
+    const alerts = collectDashboardAlertItems(state);
+    let availableCount = 0;
+    let alertAccCount = 0;
+    let expiringCookieCount = 0;
+
+    for (const a of allAccs) {
+      const pres = resolveAccountPresence(state, a);
+      const err = findAccountPageError(state, a);
+      const ck = formatCookieExpiry(a);
+      if (a.authState === "authenticated" && !err && pres.state !== "limited") {
+        availableCount += 1;
+      } else {
+        alertAccCount += 1;
+      }
+      if (ck && (ck.tone === "critical" || ck.tone === "expired")) {
+        expiringCookieCount += 1;
+      }
+    }
+
+    const filteredAccs = allAccs.filter((a) => {
+      if (dModal.providerFilter !== "all" && a.providerId !== dModal.providerFilter) {
+        return false;
+      }
+      const pres = resolveAccountPresence(state, a);
+      const err = findAccountPageError(state, a);
+      const ck = formatCookieExpiry(a);
+      const hasIssue =
+        a.authState !== "authenticated" ||
+        Boolean(err) ||
+        pres.state === "limited" ||
+        (ck && (ck.tone === "critical" || ck.tone === "expired"));
+      if (dModal.statusFilter === "alerts") return Boolean(hasIssue);
+      if (dModal.statusFilter === "available") {
+        return a.authState === "authenticated" && !err && pres.state !== "limited";
+      }
+      return true;
+    });
+
+    // gen22: chart data for the rebuilt dashboard — REAL fields only.
+    // Remaining % comes from hivePctFromAccount (quotaDetail
+    // planUsedPercent inverted, else quotaPercent, which is already
+    // a remaining figure); plan/extra bars use the quotaDetail used
+    // percents; planValue/extraValue are the platforms' own returned
+    // strings (for Cue they carry credit counts). No provider
+    // anywhere in the pipeline reports token counts (audited:
+    // types.ts + every Rust protocol parser — "token" there is auth
+    // material only), so the dashboard shows no token figures rather
+    // than inventing them; a footnote on the surface says so.
+    const poolAccs = allAccs
+      .map((acc) => ({ acc, rem: hivePctFromAccount(acc) }))
+      .filter((x): x is { acc: AccountRecord; rem: number } => x.rem !== null);
+    const poolAvg =
+      poolAccs.length > 0
+        ? Math.round(poolAccs.reduce((s, x) => s + x.rem, 0) / poolAccs.length)
+        : null;
+    const poolTotalRem = poolAccs.reduce((s, x) => s + x.rem, 0);
+    const dashRing = (acc: AccountRecord, rem: number | null): string => {
+      const r = 24;
+      const c = 2 * Math.PI * r;
+      const col =
+        rem === null
+          ? "var(--hive-subtle)"
+          : rem <= 0
+            ? "var(--hive-crimson)"
+            : rem <= 25
+              ? "var(--hive-copper)"
+              : hiveAccountColor(acc);
+      const frac = rem === null ? 0 : Math.max(0, Math.min(100, rem)) / 100;
+      return `<span class="hive-dash-ringwrap"><svg class="hive-dash-ring" viewBox="0 0 56 56" aria-hidden="true"><circle class="hive-dash-ring-track" cx="28" cy="28" r="${r}"></circle><circle class="hive-dash-ring-arc" cx="28" cy="28" r="${r}" stroke="${col}" stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}"></circle></svg><span class="hive-dash-ring-num">${rem === null ? "—" : `${Math.round(rem)}%`}</span></span>`;
+    };
+    // GEN-23: the gen-22 dashBar helper is gone with the bars it
+    // rendered (audit K2 — one presentation of the number per account).
+
+    return `
+      <div class="${modalOverlayClass()} hive-dash-overlay" role="dialog" aria-modal="true">
+        <div class="modal-card dashboard-modal-card">
+          <div class="dash-head-row">
+            <div class="modal-title">${tHtml("额度与登录态总览看板")}</div>
+            <button id="dash-refresh-all-btn" class="hive-dash-refresh" type="button" aria-label="${tHtml("刷新全部额度")}" title="${tHtml("刷新全部额度")}" ${dModal.refreshingAll ? "disabled" : ""}>${ICON_REFRESH}</button>
+          </div>
+          ${
+            /* gen22: pool aggregate on top — one average-remaining
+               figure + a per-account segment bar (width ∝ share of
+               the pool's total remaining, colour = identity colour,
+               crimson when used up). The stat-card grid is gone. */
+            poolAvg !== null
+              ? `<div class="hive-dash-pool">
+                  <div class="hive-dash-pool-head">
+                    <span class="hive-dash-pool-num">${poolAvg}%</span>
+                    <span class="hive-dash-pool-label">${tHtml("平均剩余")} · ${tHtml("总账号")} ${allAccs.length} · ${poolAccs.length} ${tHtml("有额度数据")}</span>
+                  </div>
+                  <div class="hive-dash-pool-bar">${poolAccs
+                    .map(
+                      ({ acc, rem }) =>
+                        `<i style="width:${poolTotalRem > 0 ? Math.max(1.5, (rem / poolTotalRem) * 100) : 0}%;background:${rem <= 0 ? "var(--hive-crimson)" : hiveAccountColor(acc)}" title="${escapeHtml(`${localizeAccountAlias(acc.alias)} · ${Math.round(rem)}%`)}"></i>`
+                    )
+                    .join("")}</div>
+                </div>`
+              : ""
+          }
+          ${
+            alerts.length > 0
+              ? `
+                <div class="dash-alerts-box">
+                  <div class="dash-alerts-title">${tHtml("需要关注的账号 ({0})", alerts.length)}</div>
+                  <div class="dash-alerts-list">
+                    ${alerts
+                      .map(
+                        (al) => `
+                      <div class="dash-alert-item">
+                        <div class="dash-alert-info">
+                          <span class="wx-brand-tag">${escapeHtml(al.providerName)}</span>
+                          <span class="dash-alert-alias">${escapeHtml(localizeAccountAlias(al.acc.alias))}</span>
+                          <span class="dash-alert-msg">${escapeHtml(al.issueText)}</span>
+                        </div>
+                        <div class="dash-alert-ops">
+                          ${
+                            al.replacement
+                              ? `<button class="btn mini-test-btn primary" data-dash-switch-provider="${escapeHtml(al.replacement.providerId)}" data-dash-switch-uuid="${escapeHtml(al.replacement.uuid)}" type="button">${tHtml("一键切至「{0}」", escapeHtml(localizeAccountAlias(al.replacement.alias)))}</button>`
+                              : `<button class="btn mini-test-btn" data-dash-switch-provider="${escapeHtml(al.acc.providerId)}" data-dash-switch-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("去处理")}</button>`
+                          }
+                          <button class="btn mini-test-btn danger-outline" data-provider-id="${escapeHtml(al.acc.providerId)}" data-remove-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("移除")}</button>
+                        </div>
+                      </div>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                </div>
+              `
+              : ""
+          }
+          <div class="dash-filters-row">
+            <select id="dash-status-select" class="modal-input modal-select hive-dash-select" aria-label="${tHtml("全部状态")}">
+              <option value="all" ${dModal.statusFilter === "all" ? "selected" : ""}>${tHtml("全部状态")}</option>
+              <option value="available" ${dModal.statusFilter === "available" ? "selected" : ""}>${tHtml("仅可用")}</option>
+              ${alerts.length > 0 ? `<option value="alerts" ${dModal.statusFilter === "alerts" ? "selected" : ""}>${tHtml("仅告警 ({0})", alerts.length)}</option>` : ""}
+            </select>
+          </div>
+          <div class="hive-dash-list">
+            ${
+              filteredAccs.length === 0
+                ? `<div class="modal-hint">${tHtml("当前筛选条件下暂无账号。")}</div>`
+                : filteredAccs
+                    .map((acc) => {
+                      const prov = provMap.get(acc.providerId);
+                      const pres = resolveAccountPresence(state, acc);
+                      const err = findAccountPageError(state, acc);
+                      const ck = formatCookieExpiry(acc);
+                      const statusTxt =
+                        acc.authState === "logged_out"
+                          ? t("已失效")
+                          : err
+                            ? t("状态异常")
+                            : pres.state === "limited"
+                              ? t("已限额")
+                              : t("正常");
+                      const statusCls =
+                        acc.authState === "logged_out" || err
+                          ? "err"
+                          : pres.state === "limited"
+                            ? "warn"
+                            : "ok";
+                      const rem = hivePctFromAccount(acc);
+                      const d = acc.quotaDetail;
+                      // GEN-23 (audit K2): the remaining % is presented
+                      // ONCE per account — inside the ring. The gen-22
+                      // "Sisa X% · Terpakai Y%" line and the plan/extra
+                      // mini bars repeated that same number (and the
+                      // plan label twice), so they are gone. What stays
+                      // besides the ring: the platform's own value
+                      // strings (distinct data, e.g. Cue credit counts)
+                      // and one compact status line.
+                      const valueLine =
+                        d && (d.planValue || d.extraValue)
+                          ? `<div class="hive-dash-values">${escapeHtml(
+                              [
+                                d.planValue ? tBackend(d.planValue) : "",
+                                d.extraValue ? tBackend(d.extraValue) : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                            )}</div>`
+                          : "";
+                      return `
+                      <div class="hive-dash-acc" style="${hiveIdcStyle(acc)}">
+                        ${dashRing(acc, rem)}
+                        <div class="hive-dash-main">
+                          <div class="hive-dash-name-row">
+                            <span class="hive-dash-name">${escapeHtml(resolveAccountDisplayName(acc, prov ?? null))}</span>
+                            <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
+                          </div>
+                          ${valueLine}
+                          <div class="hive-dash-status-line">
+                            <span class="dash-status-pill ${statusCls}">${escapeHtml(statusTxt)}</span>
+                            ${ck ? `<span class="dash-cookie-pill ${ck.tone}">${escapeHtml(ck.shortText)}</span>` : ""}
+                            ${pres.resetText ? `<span class="hive-dash-reset">${tHtml("重置: {0}", escapeHtml(pres.resetText))}</span>` : ""}
+                          </div>
+                        </div>
+                        <div class="hive-dash-ops">
+                          <button class="mini-btn" data-dash-switch-provider="${escapeHtml(acc.providerId)}" data-dash-switch-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("切换")}</button>
+                          <button class="mini-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除")}</button>
+                        </div>
+                      </div>`;
+                    })
+                    .join("")
+            }
+          </div>
+          <div class="hive-dash-note">${tHtml("各平台不提供 Token 用量数据，这里只显示平台返回的百分比与数值。")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("关闭")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "cue-auth") {
+    const cueModal = modal;
+    const modalPid = cueModal.providerId ?? "cue";
+    const fullscreenOverlay = isMobilePlatform(state.platform)
+      ? "direct-fullscreen-overlay"
+      : "";
+    if (modalPid === "api" || modalPid === "cli") {
+      const ext = (state.externalAgents ?? []).find((e) => e.id === cueModal.uuid);
+      if (!ext) return "";
+      return `
+        <div class="${modalOverlayClass()} ${fullscreenOverlay}" role="dialog" aria-modal="true">
+          ${renderExternalDirectStageCard(state, ext, true)}
+        </div>
+      `;
+    }
+    const acc = state.accounts.find(
+      (a) => a.providerId === modalPid && a.uuid === cueModal.uuid
+    );
+    if (!acc) return "";
+    const accProvider = state.providers.find((p) => p.id === acc.providerId) ?? provider;
+    const directOverlay =
+      acc.authState === "authenticated" ? fullscreenOverlay : "";
+    return `
+      <div class="${modalOverlayClass()} ${directOverlay}" role="dialog" aria-modal="true">
+        ${renderNativeDirectStageCard(state, accProvider, acc, true)}
+      </div>
+    `;
+  }
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-title">${tHtml("移除「{0}」", escapeHtml(modal.account.alias))}</div>
+        <div class="modal-desc">${tHtml("将关闭该视图并彻底清除本机独立浏览资料（Cookie 与存储）。云端账号及历史对话仍由官方保留。")}</div>
+        <div class="modal-footer">
+          <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+          <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("确认移除")}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// GEN-23 (audit K4): on mobile the Contacts card no longer embeds the
+// full quota well (renderQuotaDetailPanel) — that well is what made
+// one account ±205px with the quota stated three times. The card now
+// carries ONE compact quota line: the remaining % stated once, the
+// plan label, a slim bar, and the reset/extra facts. The full well
+// still lives in the account settings modal (Rincian kuota) and on
+// desktop rows.
+function hiveMobileQuotaLine(
+  acc: AccountRecord,
+  status: QuotaStatus,
+  extraDepleted: boolean
+): string {
+  const d = acc.quotaDetail;
+  if (!d) return "";
+  const rem =
+    typeof d.planUsedPercent === "number"
+      ? Math.max(0, Math.min(100, 100 - d.planUsedPercent))
+      : hivePctFromAccount(acc);
+  // compact "Reset: <date>" form — the full subtext sentence would
+  // squeeze the label column out of the line (measured in harness)
+  const reset = formatCompactSidebarReset(d.planSubtext ?? null);
+  const extra = formatShortExtraText(d, extraDepleted);
+  const fillCls = rem !== null && rem <= 0 ? "empty" : rem !== null && rem <= 20 ? "low" : "";
+  return `
+      <div class="hive-acc-quota">
+        <span class="hive-acc-quota-pct st-${status === "low" ? "low" : status === "critical" ? "used_up" : "healthy"}">${rem !== null ? `${Math.round(rem)}%` : "—"}</span>
+        <span class="hive-acc-quota-main">
+          <span class="hive-acc-quota-label">${tHtml("剩余额度")}${d.planLabel ? ` · ${escapeHtml(tBackend(d.planLabel))}` : ""}</span>
+          <span class="mini-quota-track"><span class="mini-quota-fill ${fillCls}" style="width:${rem !== null ? rem : 0}%"></span></span>
+        </span>
+        ${reset ? `<span class="hive-acc-quota-reset">${escapeHtml(reset)}</span>` : ""}
+        ${extra ? `<span class="hive-acc-quota-extra">${escapeHtml(extra)}</span>` : ""}
+      </div>`;
+}
+
+function renderAccountRowHtml(
+  state: ManagerSnapshot,
+  acc: AccountRecord,
+  idx: number,
+  totalCount: number,
+  isMobile: boolean,
+  canReorder: boolean,
+  supportsProxy: boolean,
+  supportsCookieCopy: boolean
+): string {
+  const switchingKey = effectiveSwitchingKey(state);
+  const switching = isSameKey(switchingKey, acc);
+  const active = !switching && isSameKey(state.activeAccount, acc);
+  const avatarText = computeAvatarText(acc);
+  const isLoggedOut = acc.authState === "logged_out";
+  const pageError = isLoggedOut ? null : findAccountPageError(state, acc);
+  const hasPageError = Boolean(pageError);
+  const hasDetail = !isLoggedOut && !hasPageError && Boolean(acc.quotaDetail);
+  const cookieInfo = isLoggedOut || hasPageError ? null : formatCookieExpiry(acc);
+
+  const quotaState =
+    isLoggedOut || hasPageError
+      ? { status: "normal" as QuotaStatus, label: "", extraDepleted: false }
+      : resolveQuotaState(acc);
+  const {
+    status: alertStatus,
+    label: alertLabel,
+    extraDepleted,
+  } = quotaState;
+
+  const isMac = navigator.userAgent.includes("Mac");
+  const shortcutHint =
+    !isMobile && idx < 9
+      ? `<span class="shortcut-pill" title="${tHtml("快捷切号")}">${isMac ? "⌘" : "^"}${idx + 1}</span>`
+      : "";
+  const boundPool = acc.proxyPoolId
+    ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
+    : undefined;
+  const hasConfiguredProxy = Boolean(boundPool || acc.proxyUrl);
+  const health = proxyHealthMap.get(proxyHealthKey(acc.providerId, acc.uuid));
+  let proxyBadgeHtml = "";
+  if (supportsProxy) {
+    if (!hasConfiguredProxy) {
+      proxyBadgeHtml = `<span class="proxy-status-icon is-system" title="${tHtml("未配置独立代理（使用系统网络）")}">${ICON_PROXY_STATUS}</span>`;
+    } else if (!health) {
+      const label = boundPool ? t("代理池「{0}」检测中…", boundPool.name) : t("独立代理检测中… ({0})", acc.proxyUrl);
+      proxyBadgeHtml = `<span class="proxy-status-icon is-pending" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
+    } else if (health.ok) {
+      const msText = typeof health.latencyMs === "number" ? `${health.latencyMs}ms` : t("已连通");
+      const label = boundPool
+        ? `${health.message}`
+        : t("代理正常 · {0} ({1})", msText, acc.proxyUrl);
+      proxyBadgeHtml = `<span class="proxy-status-icon is-ok" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
+    } else {
+      const label = boundPool ? health.message : t("代理异常 · {0} ({1})", health.message, acc.proxyUrl);
+      proxyBadgeHtml = `<span class="proxy-status-icon is-err" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
+    }
+  }
+  const shortTimezone = acc.timezone ? (acc.timezone.split("/").pop() ?? acc.timezone) : "";
+  const timezoneBadgeHtml = acc.timezone
+    ? `<span class="proxy-pill tz-pill" title="${tHtml("时区：{0}", escapeHtml(acc.timezone))}">${escapeHtml(shortTimezone)}</span>`
+    : "";
+  const alertBadgeHtml = switching
+    ? `<span class="loading-status-badge">${tHtml("加载中…")}</span>`
+    : isLoggedOut
+      ? `<span class="auth-status-badge">${tHtml("未登录")}</span>`
+      : hasPageError
+        ? `<span class="auth-status-badge error">${tHtml("状态异常")}</span>`
+        : alertStatus !== "normal"
+          ? `<span class="quota-warning-badge ${alertStatus}">${alertLabel}</span>`
+          : "";
+
+  let compactSubHtml = "";
+  if (switching && !hasDetail && !hasPageError) {
+    compactSubHtml = `<div class="account-sub loading-text"><span class="quota-label-text">${tHtml("正在加载…")}</span></div>`;
+  } else if (isLoggedOut) {
+    const loginHint = active
+      ? isMobile
+        ? t("登录已失效，点击进入重新登录")
+        : t("登录已失效，请在右侧重新登录")
+      : acc.autoAlias
+        ? t("尚未登录，点击前往登录")
+        : t("登录已失效，点击重新登录");
+    compactSubHtml = `<div class="account-sub auth-logged-out"><span class="auth-dot-inline"></span><span class="quota-label-text">${loginHint}</span></div>`;
+  } else if (hasPageError) {
+    compactSubHtml = `<div class="account-sub auth-page-error"><span class="auth-dot-inline error"></span><span class="quota-label-text">${escapeHtml(tBackend(pageError!))}</span><button class="inline-relogin-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-relogin-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("清理重登")}</button></div>`;
+  } else if (!hasDetail) {
+    const fallbackLabel = acc.autoAlias
+      ? t("登录后自动同步额度")
+      : t("正在同步额度明细…");
+    const quotaLabel = acc.quotaText ? tBackend(acc.quotaText) : fallbackLabel;
+    const isEmpty =
+      acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽"));
+    const isLow =
+      !isEmpty &&
+      ((typeof acc.quotaPercent === "number" && acc.quotaPercent <= 20) ||
+        Boolean(acc.quotaText?.includes("偏低")));
+    const subClass = isEmpty
+      ? "account-sub quota-empty"
+      : isLow
+        ? "account-sub quota-low"
+        : "account-sub";
+    const barHtml =
+      typeof acc.quotaPercent === "number"
+        ? `<span class="mini-quota-track"><span class="mini-quota-fill ${isEmpty ? "empty" : isLow ? "low" : ""}" style="width:${Math.max(0, Math.min(100, acc.quotaPercent))}%"></span></span>`
+        : "";
+    compactSubHtml = `<div class="${subClass}">${barHtml}<span class="quota-label-text">${escapeHtml(quotaLabel)}</span></div>`;
+  }
+
+  const rowClass = [
+    "account-row",
+    hasDetail ? "has-detail" : "",
+    active ? "active" : "",
+    switching ? "switching" : "",
+    isLoggedOut ? "logged-out" : "",
+    hasPageError ? "has-page-error" : "",
+    alertStatus !== "normal" ? `alert-${alertStatus}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const avatarClass = [
+    "avatar",
+    acc.autoAlias ? "pending-identity" : acc.providerId,
+  ].join(" ");
+
+  const resolvedAvatarUrl = resolveAccountAvatarUrl(acc);
+  const avatarNodeHtml = isMobile
+    ? renderHexAvatarHtml({
+        pct: isLoggedOut || hasPageError ? null : hivePctFromAccount(acc),
+        status: isLoggedOut || hasPageError ? null : hiveStatusFromAccount(acc, alertStatus),
+        imgUrl: resolvedAvatarUrl,
+        providerId: acc.providerId,
+        initial: avatarText,
+        size: "sm",
+        blobSeed: acc.uuid,
+        blobColor: hiveAccountColor(acc),
+      })
+    : resolvedAvatarUrl
+      ? `<div class="avatar has-photo"><img src="${escapeHtml(resolvedAvatarUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`
+      : `<div class="${avatarClass}">${escapeHtml(avatarText)}</div>`;
+
+  const showManualAliasHint =
+    !isLoggedOut &&
+    !hasPageError &&
+    acc.authState === "authenticated" &&
+    acc.autoAlias &&
+    acc.alias === "已登录账号";
+
+  return `
+    <div class="${rowClass}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${!isMobile && canReorder ? `draggable="true"` : ""}>
+      <div class="account-header">
+        <div class="avatar-wrap">
+          ${avatarNodeHtml}
+          ${switching ? `<span class="avatar-spinner"></span>` : ""}
+          ${active ? `<span class="status-dot ${isLoggedOut ? "offline" : hasPageError ? "error" : ""}"></span>` : ""}
+        </div>
+        <div class="account-meta">
+          <div class="account-alias-row">
+            <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${proxyBadgeHtml}
+            ${(acc.providerId === "hark" || acc.providerId === "muse" || acc.providerId === "dot") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
+            ${shortcutHint}
+            ${timezoneBadgeHtml}
+            ${alertBadgeHtml}
+          </div>
+          ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
+          ${compactSubHtml}
+          ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+        </div>
+        <div class="row-ops">
+          ${canReorder ? `
+            <div class="reorder-stack">
+              <button class="reorder-btn" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${idx === 0 ? "disabled" : ""}>▲</button>
+              <button class="reorder-btn" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${idx === totalCount - 1 ? "disabled" : ""}>▼</button>
+            </div>
+          ` : ""}
+          ${!isMobile ? `
+            <button class="action-icon-btn ${switching ? "spinning" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("强制刷新页面")}" type="button" ${switching ? "disabled" : ""}>${ICON_REFRESH}</button>
+          ` : ""}
+          ${(acc.providerId === "hark" || acc.providerId === "muse") && (acc.authState === "authenticated" || acc.lightweightChat) ? `
+            <button class="action-icon-btn lightweight-toggle-btn ${acc.lightweightChat ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" title="${acc.lightweightChat ? t("当前为原生轻量单聊，点击切回网页端") : t("开启原生轻量单聊（省内存防遮挡）")}" aria-label="${tHtml("切换原生轻量单聊")}" type="button">${ICON_BOLT}</button>
+          ` : ""}
+          ${supportsCookieCopy ? `
+            <button class="action-icon-btn copy-cookie-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-copy-cookie-uuid="${escapeHtml(acc.uuid)}" data-copy-label="${tHtml("复制 Cookie")}" aria-label="${tHtml("复制 Cookie")}" type="button">
+              <span class="copy-cookie-icon" aria-hidden="true"></span>
+            </button>
+          ` : ""}
+          <button class="action-icon-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("账号设置")}" type="button">${ICON_EDIT}</button>
+          <button class="action-icon-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("从本机移除")}" type="button">${ICON_TRASH}</button>
+        </div>
+      </div>
+      ${!isLoggedOut && !hasPageError && acc.quotaDetail ? (isMobile ? hiveMobileQuotaLine(acc, alertStatus, extraDepleted) : renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted, isMobile)) : ""}
+      ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+      ${
+        isMobile && !isLoggedOut && !switching
+          ? `
+      <div class="hive-acc-actions">
+        <button class="hive-acc-btn hive-acc-chat" type="button">${ICON_CHAT_BUBBLE}<span>${tHtml("聊天")}</span></button>
+        <button class="hive-acc-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" type="button">${ICON_REFRESH}<span>${tHtml("同步")}</span></button>
+        <button class="hive-acc-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${ICON_EDIT}<span>${tHtml("账号设置")}</span></button>
+      </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function renderConflictsHtml(state: ManagerSnapshot): string {
+  return state.conflicts
+    .map(
+      (c) => `
+      <div class="conflict-box">
+        <div>${tHtml("检测到 UUID 归属冲突（{0}…），请选择保留归属服务：", escapeHtml(c.uuid.slice(0, 8)))}</div>
+        <div class="conflict-actions">
+          ${c.providers
+            .map(
+              (pid) =>
+                `<button class="mini-btn" data-resolve-uuid="${escapeHtml(c.uuid)}" data-resolve-provider="${escapeHtml(pid)}" type="button">${tHtml("归属 {0}", escapeHtml(pid.toUpperCase()))}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
+function renderMobileQuickMenu(state: ManagerSnapshot): string {
+  if (!mobileQuickMenuOpen) return "";
+  const enabledProviders = state.providers.filter((p) => p.enabled);
+  return `
+    <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
+    <div class="mobile-quick-menu" role="menu">
+      <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("发起群聊")}</span></button>
+      ${enabledProviders
+        .map(
+          (p) =>
+            `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span></button>`
+        )
+        .join("")}
+      <button class="mobile-quick-item" data-quick-action="custom-provider" type="button">${ICON_GLOBE}<span>${tHtml("添加网页站点")}</span></button>
+      <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>${tHtml("API / CLI 成员")}</span></button>
+      <button class="mobile-quick-item" data-quick-action="sync" type="button">${ICON_SYNC}<span>${tHtml("多端加密同步")}</span></button>
+      <button class="mobile-quick-item" data-quick-action="hive-media" type="button">${ICON_HIVE_MEDIA}<span>Media Vault</span></button>
+    </div>
+  `;
+}
+
+function renderMobileMessagesTab(state: ManagerSnapshot): string {
+  const conflictsHtml = renderConflictsHtml(state);
+  const q = mobileMessagesQuery.trim().toLowerCase();
+  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  const directChatMap = new Map(
+    (state.cueDirectChats ?? []).map((c) => [`${c.providerId ?? "cue"}:${c.accountUuid}`, c])
+  );
+  // GEN-24: one needs-you collection per render of this tab — it
+  // feeds the bee faces in the rows below (waiting / sleepy), the
+  // Obrolan need row, and the bell badge, replacing the separate
+  // needsYouTotal() call further down.
+  const nyData = collectNeedsYou(state);
+  const nyWaitingKeys = new Set(
+    [...nyData.approvals, ...nyData.webApprovals].map(
+      (a) => `${a.providerId}:${a.uuid}`
+    )
+  );
+
+  type ImEntry = {
+    sortMs: number;
+    rank: number;
+    html: string;
+  };
+  const entries: ImEntry[] = [];
+
+  if (effectiveFilter === "all" || effectiveFilter === "group") {
+    for (const g of state.groupChats) {
+    const memberNames = g.members
+      .map((m) => resolveMemberMeta(state, m).alias)
+      .filter(Boolean)
+      .join(" ");
+    if (
+      q &&
+      !g.name.toLowerCase().includes(q) &&
+      !memberNames.toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const active = state.activeGroupId === g.id && viewMode === "groups";
+    const hasNeedsAuth = groupHasNeedsAuth(g);
+    const isStreaming = g.messages.some(
+      (m) => m.status === "queued" || m.status === "sending" || m.status === "streaming"
+    );
+    const lastMsg = g.messages[g.messages.length - 1];
+    const lastSenderName = lastMsg ? resolveGroupMessageSenderName(state, lastMsg) : "";
+    const preview = lastMsg
+      ? lastMsg.status === "needs_auth"
+        ? t("[待授权] {0}", lastSenderName)
+        : lastMsg.role === "user"
+          ? t("我: {0}", lastMsg.content)
+          : lastMsg.status === "queued"
+            ? t("{0}: 排队等待回复…", lastSenderName)
+            : hiveSnippetText(lastMsg.content)
+              ? `${lastSenderName}: ${hiveSnippetText(lastMsg.content)}`
+              : lastMsg.media && lastMsg.media.length > 0
+                ? t("{0}: [附件 {1}]", lastSenderName, lastMsg.media.length)
+                : t("{0} 正在回复…", lastSenderName)
+      : t("{0} 位成员 · 点击开始群聊", g.members.length);
+    const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
+    const unread = getUnreadCount(unreadKeyForGroup(g.id));
+
+    entries.push({
+      sortMs: lastMsg?.createdAtMs ?? g.createdAtMs,
+      rank: lastMsg ? 0 : 1,
+      html: `
+        <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""}" data-select-group-id="${escapeHtml(g.id)}">
+          <div class="wx-chat-avatar wx-group-avatar-wrap">
+            ${renderGroupAvatarGrid(state, g)}
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : hasNeedsAuth ? `<span class="wx-presence-dot offline" title="${tHtml("部分成员需重新认证")}">!</span>` : ""}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(g.name)}</span>
+              <span class="wx-brand-tag group">${tHtml("群({0})", g.members.length)}</span>
+              ${isStreaming ? `<span class="loading-status-badge">${tHtml("回复中")}</span>` : ""}
+              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview ${hasNeedsAuth ? "warn" : ""}">${escapeHtml(preview)}</span>
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+  }
+
+  for (const acc of state.accounts) {
+    if (effectiveFilter !== "all" && effectiveFilter !== acc.providerId) continue;
+    const prov = providerMap.get(acc.providerId);
+    if (!prov || !prov.enabled) continue;
+    if (
+      q &&
+      !acc.alias.toLowerCase().includes(q) &&
+      !prov.name.toLowerCase().includes(q) &&
+      !prov.shortName.toLowerCase().includes(q) &&
+      !(acc.quotaText ?? "").toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const directChat = directChatMap.get(`${acc.providerId}:${acc.uuid}`);
+    const lastMsg = directChat?.messages[directChat.messages.length - 1];
+    const active = viewMode === "provider" && isSameKey(state.activeAccount, acc);
+    const switching = isSameKey(effectiveSwitchingKey(state), acc);
+    const lightweight = usesNativeDirectStage(acc);
+    const presence = resolveAccountPresence(state, acc);
+    const quotaState = resolveQuotaState(acc);
+    const pageError = findAccountPageError(state, acc);
+    const isAlertSub = presence.state === "offline" || presence.state === "limited";
+    const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
+    let preview = lightweight ? t("⚡ 轻量原生对话") : t("点击打开会话");
+    if (presence.state === "offline") {
+      preview = pageError ? tBackend(pageError) : t("登录态失效，请重登");
+    } else if (presence.state === "limited" && !lastMsg) {
+      preview = t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "");
+    } else if (lastMsg) {
+      preview =
+        lastMsg.role === "user"
+          ? t("我: {0}", lastMsg.content)
+          : hiveSnippetText(lastMsg.content) ||
+            (lastMsg.media && lastMsg.media.length > 0
+              ? t("[附件 {0}]", lastMsg.media.length)
+              : lastMsg.status === "error"
+                ? t("[失败] {0}", lastMsg.error ? tBackend(lastMsg.error) : t("发送失败"))
+                : t("正在回复…"));
+    } else if (!sidebarQuota && acc.quotaText) {
+      preview = tBackend(acc.quotaText);
+    } else if (sidebarQuota) {
+      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+    }
+
+    const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
+    const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
+    // GEN-10.3: the quota strip (a third line with its own divider)
+    // is gone from mobile rows — WA/Telegram rows are two lines. The
+    // reset folds into line 2 as small muted text after the snippet;
+    // the limited-with-no-message preview already carries reset info,
+    // so it is not repeated there. Quota state still reads from the
+    // top-line % (status colour), the presence pip and the preview.
+    // GEN-23 (audit K3): the row form is the audit's sanctioned
+    // compact "⟳ <date>" — the "Reset:" label is dropped so the
+    // snippet keeps the width (full text stays in Contacts and the
+    // dashboard). Non-date forms keep the dotted full text.
+    const resetInlineRaw =
+      sidebarQuota?.resetText && !(presence.state === "limited" && !lastMsg)
+        ? sidebarQuota.resetText
+        : "";
+    // GEN-26 (audit S8 + redo #1): line 2 carries the snippet at full
+    // width on the left and "82% · 12 Des" (remaining % + reset date)
+    // right-aligned — the mode word and the top-line % are gone, so
+    // the snippet no longer truncates mid-word for chrome's sake.
+    const hpRow = hiveRemainingPct(acc, presence, quotaState);
+    const resetShort = /[:：]/.test(resetInlineRaw)
+      ? resetInlineRaw.split(/[:：]/).slice(1).join(":").trim()
+      : resetInlineRaw;
+    const rowQuotaMeta = [hpRow !== null ? `${hpRow}%` : "", resetShort]
+      .filter(Boolean)
+      .join(" · ");
+
+    entries.push({
+      sortMs: lastMsg?.createdAtMs ?? acc.createdAtMs,
+      rank: lastMsg ? 0 : 2,
+      html: `
+        <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" style="${hiveIdcStyle(acc)}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
+          <div class="wx-chat-avatar hive-hex-slot ${isAlertSub ? "warn" : ""}">
+            ${renderHexAvatarHtml({
+              pct: hiveRemainingPct(acc, presence, quotaState),
+              status: hiveQuotaStatus(acc, presence, quotaState),
+              imgUrl: resolveAccountAvatarUrl(acc),
+              providerId: acc.providerId,
+              initial: computeAvatarText(acc),
+              size: "sm",
+              blobSeed: acc.uuid,
+              blobColor: hiveAccountColor(acc),
+              // GEN-24 (K4): the bee's face tells the truth — waiting
+              // when a decision is pending on this account, sleepy
+              // when its session is down (used_up is derived inside).
+              face: nyWaitingKeys.has(`${acc.providerId}:${acc.uuid}`)
+                ? "waiting"
+                : presence.state === "offline"
+                  ? "sleepy"
+                  : undefined,
+            })}
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : presence.state === "limited" || presence.state === "offline" || presence.state === "low" ? renderPresencePip(presence) : ""}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(resolveAccountDisplayName(acc, prov))}</span>
+              ${unread > 0 ? `<span class="hive-unread-count">(${unread})</span>` : ""}
+              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
+              ${rowQuotaMeta ? `<span class="hive-row-quota">${escapeHtml(rowQuotaMeta)}</span>` : ""}
+              ${
+                presence.state === "offline"
+                  ? `<button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
+  for (const ext of state.externalAgents ?? []) {
+    if (effectiveFilter !== "all" && effectiveFilter !== "external") continue;
+    const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+    if (
+      q &&
+      !ext.name.toLowerCase().includes(q) &&
+      !(ext.model ?? "").toLowerCase().includes(q) &&
+      !(ext.command ?? "").toLowerCase().includes(q)
+    ) {
+      continue;
+    }
+    const directChat = directChatMap.get(`${pid}:${ext.id}`);
+    const lastMsg = directChat?.messages[directChat.messages.length - 1];
+    const preview = lastMsg
+      ? lastMsg.role === "user"
+        ? t("我: {0}", lastMsg.content)
+        : hiveSnippetText(lastMsg.content) ||
+          (lastMsg.status === "error" ? t("[失败] {0}", lastMsg.error ?? t("发送失败")) : t("正在回复…"))
+      : ext.kind === "openai_api"
+        ? ext.model || ext.baseUrl || "OpenAI API"
+        : `${ext.command} ${ext.args.join(" ")}`.trim() || t("本地 CLI");
+    const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
+
+    entries.push({
+      sortMs: lastMsg?.createdAtMs ?? ext.createdAtMs,
+      rank: lastMsg ? 0 : 3,
+      html: `
+        <div class="wx-chat-row wx-mob-chat-row" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
+          <div class="wx-chat-avatar wx-ext-avatar hive-hex-slot">
+            ${renderHexAvatarHtml({ pct: null, status: null, initial: Array.from(ext.name.trim())[0] || "A", size: "sm", blobSeed: `ext:${ext.id}` })}
+          </div>
+          <div class="wx-chat-body">
+            <div class="wx-chat-top">
+              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
+              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+              ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
+            </div>
+            <div class="wx-chat-sub">
+              <span class="wx-chat-preview">${escapeHtml(preview)}</span>
+            </div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
+  entries.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.rank === 0) return b.sortMs - a.sortMs;
+    return 0;
+  });
+
+  const mobSearchHits = q
+    ? searchAllMessages(state, mobileMessagesQuery).filter((h) =>
+        matchesChatFilterForHit(h, effectiveFilter)
+      )
+    : [];
+  const mobHitsHtml =
+    mobSearchHits.length > 0
+      ? `
+        <div class="wx-search-hits-section">
+          <div class="wx-search-hits-title">${tHtml("聊天记录 ({0})", mobSearchHits.length)}</div>
+          ${mobSearchHits
+            .map((h) => {
+              const attrs =
+                h.kind === "group"
+                  ? `data-jump-hit-group="${escapeHtml(h.groupId!)}" data-jump-msg-id="${escapeHtml(h.msgId)}"`
+                  : `data-jump-hit-provider="${escapeHtml(h.providerId!)}" data-jump-hit-uuid="${escapeHtml(h.accountUuid!)}" data-jump-hit-topic="${escapeHtml(h.topicId ?? "")}" data-jump-msg-id="${escapeHtml(h.msgId)}"`;
+              return `
+                <button class="wx-search-hit-row" ${attrs} type="button">
+                  <div class="wx-search-hit-top">
+                    <span class="wx-search-hit-name">${escapeHtml(h.title)}</span>
+                    <span class="wx-brand-tag">${escapeHtml(h.badge)}</span>
+                    <span class="wx-chat-time">${escapeHtml(formatShortTime(h.createdAtMs))}</span>
+                  </div>
+                  <div class="wx-search-hit-snippet">${escapeHtml(h.snippet)}</div>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+  // GEN-24 (Blueprint §2.2 / §4.1 + HDL 1.2): the two-visualisation
+  // pool card becomes the compact Obrolan strip — ONE card that
+  // answers the quota job on the first screen: pool ring (the
+  // number), per-account identity segments + legend (the breakdown),
+  // the honeycomb lattice in its top-right corner (K1 slot a), and
+  // the honey glow behind the ring ONLY while the pool is healthy
+  // (K3: remaining >= 50%). The whole strip is a door to the Akun
+  // tab (the generic [data-mobile-tab] binding drives it).
+  // GEN-26 (audit K1/K2): the strip is a strip again — hexagon pool
+  // ring (HDL K2, the same shape as the Akun hero; the round ring is
+  // gone), NO per-account legend and NO segment bar (both duplicated
+  // the rows below), and the Perlu kamu decision line merged INTO
+  // the strip as its bottom row instead of a second 54px block.
+  // Total ≈112px with the decision line, ≈84px without.
+  const stripHtml = (() => {
+    let sum = 0;
+    let n = 0;
+    let healthy = 0;
+    let low = 0;
+    let used = 0;
+    for (const acc of state.accounts) {
+      const prov = providerMap.get(acc.providerId);
+      if (!prov || !prov.enabled) continue;
+      const presence = resolveAccountPresence(state, acc);
+      const qs = resolveQuotaState(acc);
+      const pct = hiveRemainingPct(acc, presence, qs);
+      if (pct === null) continue;
+      const st = hiveQuotaStatus(acc, presence, qs);
+      sum += pct;
+      n++;
+      if (st === "low") low++;
+      else if (st === "used_up") used++;
+      else healthy++;
+    }
+    if (!n) return "";
+    const avg = Math.round(sum / n);
+    const countsLine =
+      escapeHtml(t("{0} 健康", healthy)) +
+      (low > 0 ? ` · ${escapeHtml(t("{0} 偏低", low))}` : "") +
+      (used > 0 ? ` · ${escapeHtml(t("{0} 已耗尽", used))}` : "");
+    const hex56 = "M28 3.2 L49.4 15.6 L49.4 40.4 L28 52.8 L6.6 40.4 L6.6 15.6 Z";
+    return `
+      <section class="hive-strip" data-mobile-tab="contacts" role="button" tabindex="0" aria-label="${tHtml("账号与额度")}">
+        <div class="hive-comb hive-comb-strip" aria-hidden="true"></div>
+        ${avg >= 50 ? `<div class="hive-honeyglow" aria-hidden="true"></div>` : ""}
+        <div class="hive-strip-main">
+          <div class="hive-strip-ring" aria-hidden="true">
+            <svg viewBox="0 0 56 56"><path d="${hex56}" class="hive-strip-hex-track" pathLength="100"/><path d="${hex56}" class="hive-strip-hex-arc" pathLength="100" stroke-dasharray="${avg} 100"/></svg>
+            <span>${avg}%</span>
+          </div>
+          <div class="hive-strip-text">
+            <div class="hive-strip-t1">${tHtml("池剩余")}</div>
+            <div class="hive-strip-t2">${countsLine}</div>
+          </div>
+          <span class="hive-strip-chev" aria-hidden="true">›</span>
+        </div>
+        <!--HIVE-NEED-->
+      </section>
+    `;
+  })();
+
+  // GEN-24 (Blueprint §2.1/§2.2 + HDL 1.2 K5): the Perlu kamu row —
+  // the second door into the room, present ONLY while something
+  // waits (no zero-information UI). Warm Sarang voice for the lead
+  // ("Gold nunggu izinmu"); error items stay plain (K5: errors are
+  // never playful). Tapping opens the room via [data-hive-panel].
+  const needHtml = (() => {
+    if (nyData.total === 0) return "";
+    let lead = "";
+    let detail = "";
+    const a0 = nyData.approvals[0];
+    const w0 = nyData.webApprovals[0];
+    const f0 = nyData.failed[0];
+    const g0 = nyData.groupFailed[0];
+    const s0 = nyData.signins[0];
+    if (a0) {
+      lead = t("{0} 在等你的许可", a0.accountLabel);
+      detail = t("点允许就能继续");
+    } else if (w0) {
+      lead = t("{0} 在等你的确认", w0.accountLabel);
+      detail = t("网页会话正在等你确认");
+    } else if (f0) {
+      lead = t("{0} 有一条发送失败", f0.accountLabel);
+      detail = t("点这里去处理");
+    } else if (g0) {
+      lead = t("群聊「{0}」有一条发送失败", g0.groupName);
+      detail = t("点这里去处理");
+    } else if (s0) {
+      lead = t("{0} 需要重新登录", localizeAccountAlias(s0.acc.alias));
+      detail = t("点这里去处理");
+    }
+    if (nyData.total > 1) detail = t("共 {0} 件事在等你处理", nyData.total);
+    // GEN-26 (audit K1): the decision line is the strip's bottom row
+    // now, not a separate block under it.
+    return `
+      <button class="hive-strip-need" data-hive-panel="needsyou" type="button">
+        <span class="hive-need-dot" aria-hidden="true"></span>
+        <span class="hive-need-text"><b>${escapeHtml(lead)}</b>${detail ? ` — ${escapeHtml(detail)}` : ""}</span>
+        <span class="hive-need-chev" aria-hidden="true">›</span>
+      </button>
+    `;
+  })();
+  const stripFinal = stripHtml
+    ? stripHtml.replace("<!--HIVE-NEED-->", needHtml)
+    : needHtml.replace("hive-strip-need", "hive-need-row");
+
+  const bodyHtml =
+    entries.length === 0 && mobSearchHits.length === 0
+      ? effectiveFilter !== "all"
+        ? (() => {
+            const filterProv = providerMap.get(effectiveFilter);
+            return `
+        <div class="empty-list">
+          <div class="empty-icon-circle">${ICON_GROUP}</div>
+          <div>${tHtml("当前分类下暂无匹配会话")}</div>
+          <div>${q ? t("尝试切换为全部或更换关键词") : t("点击下方按钮切回全部会话")}</div>
+          <div class="im-empty-actions">
+            ${filterProv && filterProv.enabled ? `<button class="btn primary" data-quick-add-provider="${escapeHtml(filterProv.id)}" type="button">${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(filterProv)))}</button>` : ""}
+            <button class="btn ${filterProv && filterProv.enabled ? "" : "primary"}" data-chat-filter="all" type="button">${tHtml("查看全部会话")}</button>
+          </div>
+        </div>
+      `;
+          })()
+        : q
+          ? `
+        <div class="empty-list hive-empty-guide">
+          <div class="empty-icon-circle">${ICON_GROUP}</div>
+          <div class="hive-empty-title">${tHtml("未找到匹配的对话或聊天记录")}</div>
+          <div class="hive-empty-desc">${tHtml("换个关键词试试")}</div>
+        </div>
+      `
+          : `
+        <div class="empty-list hive-empty-guide hive-bee-empty">
+          <div class="hive-comb hive-comb-ground" aria-hidden="true"></div>
+          ${hiveBrandBeeHtml("happy")}
+          <div class="hive-empty-title hive-display-title">${tHtml("这里好安静。")}</div>
+          <div class="hive-empty-desc">${tHtml("添加你的第一个账号，让蜂巢开始嗡嗡作响。")}</div>
+          <div class="im-empty-actions">
+            <button id="mobile-goto-contacts-btn" class="btn primary hive-empty-cta" type="button">${tHtml("添加账号")}</button>
+            <button id="create-group-btn" class="btn" type="button">${tHtml("+ 发起群聊")}</button>
+          </div>
+        </div>
+      `
+      : `<div class="im-chat-list wx-mob-chat-list">${entries.map((e) => e.html).join("")}${mobHitsHtml}</div>`;
+
+  const nyTotal = nyData.total;
+  return `
+    <div class="mobile-im-header wx-mob-header">
+      <div class="mobile-im-title hive-brand-title">${renderHiveBrandMarkSvg()}<span>${tHtml("叠号")}</span></div>
+      <div class="mobile-im-header-actions">
+        <button class="ghost-icon-btn mobile-ny-btn" data-hive-panel="needsyou" type="button" title="${tHtml("需要你处理")}" aria-label="${tHtml("需要你处理")}">${ICON_NEEDS_YOU}${nyTotal > 0 ? `<span class="hive-ny-badge">${nyTotal}</span>` : ""}</button>
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn hive-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+      </div>
+      ${renderMobileQuickMenu(state)}
+    </div>
+    <div class="hive-titlewrap">
+      <h1 class="hive-title-lg">${tHtml("对话")}</h1>
+      ${entries.length ? `<span class="hive-title-count">${tHtml("{0} 个对话", entries.length)}</span>` : ""}
+    </div>
+    <div class="mobile-search-bar wx-mob-search-bar">
+      <span class="mobile-search-icon">${ICON_SEARCH}</span>
+      <input id="mobile-messages-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索对话、账号或群聊")}" value="${escapeHtml(mobileMessagesQuery)}" />
+      ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
+    </div>
+    ${renderChatPlatformFilterBar(state, "mobile")}
+    ${conflictsHtml}
+    <div class="mobile-im-scroll">${stripFinal}${bodyHtml}</div>
+  `;
+}
+
+/* GEN-25 (HDL K2 + wave-1 foundation): the Akun & Kuota hero — a
+   hexagon pool ring — and the 7-day quota trend card, both fed by
+   hive.quota-history.v1. The trend never fabricates: under 2 days of
+   snapshots it shows the honest empty state instead of a chart. */
+function hiveTrendSegments(
+  series: { day: string; pct: number | null }[],
+  x: (i: number) => number,
+  y: (pct: number) => number,
+): string[] {
+  const runs: string[] = [];
+  let cur: string[] = [];
+  series.forEach((p, i) => {
+    if (p.pct === null) {
+      if (cur.length) runs.push(cur.join(" "));
+      cur = [];
+      return;
+    }
+    cur.push(`${x(i).toFixed(1)},${y(p.pct).toFixed(1)}`);
+  });
+  if (cur.length) runs.push(cur.join(" "));
+  return runs;
+}
+
+function hiveTrendLastPoint(
+  series: { day: string; pct: number | null }[],
+  x: (i: number) => number,
+  y: (pct: number) => number,
+): { cx: number; cy: number } | null {
+  for (let i = series.length - 1; i >= 0; i--) {
+    const p = series[i];
+    if (p.pct !== null) return { cx: x(i), cy: y(p.pct) };
+  }
+  return null;
+}
+
+function renderHiveQuotaHero(state: ManagerSnapshot): string {
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  let sum = 0;
+  let n = 0;
+  let healthy = 0;
+  let low = 0;
+  let used = 0;
+  for (const acc of state.accounts) {
+    const prov = providerMap.get(acc.providerId);
+    if (!prov || !prov.enabled) continue;
+    const presence = resolveAccountPresence(state, acc);
+    const qs = resolveQuotaState(acc);
+    const pct = hiveRemainingPct(acc, presence, qs);
+    if (pct === null) continue;
+    const st = hiveQuotaStatus(acc, presence, qs);
+    sum += pct;
+    n++;
+    if (st === "low") low++;
+    else if (st === "used_up") used++;
+    else healthy++;
+  }
+  if (!n) return "";
+  const avg = Math.round(sum / n);
+  const headline =
+    avg >= 75
+      ? t("蜜还满满的。")
+      : avg >= 50
+        ? t("蜂巢状态稳定。")
+        : avg >= 25
+          ? t("蜜不多了，省着点用。")
+          : t("蜜快见底了。");
+  const countsLine =
+    escapeHtml(t("{0} 健康", healthy)) +
+    (low > 0 ? ` · ${escapeHtml(t("{0} 偏低", low))}` : "") +
+    (used > 0 ? ` · ${escapeHtml(t("{0} 已耗尽", used))}` : "");
+  const hex = "M52 6 L91.8 29 L91.8 75 L52 98 L12.2 75 L12.2 29 Z";
+  return `
+    <section class="hive-quota-hero">
+      <div class="hive-comb hive-comb-hero" aria-hidden="true"></div>
+      ${avg >= 50 ? `<div class="hive-honeyglow" aria-hidden="true"></div>` : ""}
+      <div class="hive-hero-ring" aria-hidden="true">
+        <svg viewBox="0 0 104 104">
+          <path d="${hex}" class="hive-hex-track" pathLength="100" />
+          <path d="${hex}" class="hive-hex-arc" pathLength="100" stroke-dasharray="${avg} 100" />
+        </svg>
+        <div class="hive-hero-center">
+          <div class="hive-hero-num">${avg}%</div>
+          <div class="hive-hero-label">${tHtml("池剩余")}</div>
+        </div>
+      </div>
+      <div class="hive-hero-text">
+        <div class="hive-hero-t1">${escapeHtml(headline)}</div>
+        <div class="hive-hero-t2">${countsLine}</div>
+      </div>
+    </section>`;
+}
+
+function renderHiveQuotaTrend(state: ManagerSnapshot): string {
+  const head = `
+      <div class="hive-trend-head">
+        <span class="hive-trend-title">${tHtml("额度趋势 · 7 天")}</span>
+        <span class="hive-trend-sub">${tHtml("每账号剩余 %")}</span>
+      </div>`;
+  if (hiveQuotaDaysWithData() < 2) {
+    return `
+    <section class="hive-trend-card">
+      ${head}
+      <div class="hive-trend-empty">${tHtml("趋势从明天起才可读——Hive 从今天才开始记录。")}</div>
+    </section>`;
+  }
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  const X0 = 28;
+  const X1 = 310;
+  const Y0 = 104;
+  const Y1 = 12;
+  const x = (i: number) => X0 + (i * (X1 - X0)) / 6;
+  const y = (pct: number) => Y0 - (pct / 100) * (Y0 - Y1);
+  const pool = hivePoolSeries(7);
+  const poolSegs = hiveTrendSegments(pool, x, y)
+    .map(
+      (pts) =>
+        `<polyline points="${pts}" class="hive-trend-line hive-trend-pool" />`,
+    )
+    .join("");
+  const poolDot = hiveTrendLastPoint(pool, x, y);
+  type TrendAcc = {
+    acc: AccountRecord;
+    name: string;
+    color: string;
+    series: { day: string; pct: number | null }[];
+  };
+  const trendAccs: TrendAcc[] = [];
+  for (const acc of state.accounts) {
+    const prov = providerMap.get(acc.providerId);
+    if (!prov || !prov.enabled) continue;
+    const series = hiveQuotaSeries(acc.uuid, 7);
+    if (series.every((p) => p.pct === null)) continue;
+    // GEN-26 (audit T5): a used-up account's line takes its status
+    // red — the same identity the Obrolan hex ring shows — not its
+    // hash colour (the purple "Habis" line contradicted the list).
+    const tStatus = hiveQuotaStatus(acc, resolveAccountPresence(state, acc), resolveQuotaState(acc));
+    trendAccs.push({
+      acc,
+      name: resolveAccountDisplayName(acc, prov),
+      color: tStatus === "used_up" ? "#e05252" : hiveAccountColor(acc),
+      series,
+    });
+    if (trendAccs.length >= 8) break;
+  }
+  const accLines = trendAccs
+    .map((ta) => {
+      const segs = hiveTrendSegments(ta.series, x, y)
+        .map(
+          (pts) =>
+            `<polyline points="${pts}" class="hive-trend-line" style="stroke:${ta.color}" />`,
+        )
+        .join("");
+      const dot = hiveTrendLastPoint(ta.series, x, y);
+      return (
+        segs +
+        (dot
+          ? `<circle cx="${dot.cx.toFixed(1)}" cy="${dot.cy.toFixed(1)}" r="3.4" class="hive-trend-dot" style="fill:${ta.color}" />`
+          : "")
+      );
+    })
+    .join("");
+  const lang = getLanguage();
+  const dayNames =
+    lang === "id"
+      ? ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
+      : lang === "en"
+        ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        : ["日", "一", "二", "三", "四", "五", "六"];
+  const dayLabels = hiveDayKeysBack(7)
+    .map((k) => {
+      const [yy, mm, dd] = k.split("-").map(Number);
+      return `<span>${dayNames[new Date(yy, mm - 1, dd).getDay()]}</span>`;
+    })
+    .join("");
+  // GEN-26 (audit T5): the legend is dot + name + % only — the mini
+  // sparkline per row duplicated the chart above it.
+  const legend = trendAccs
+    .map((ta) => {
+      const todayPct = ta.series[ta.series.length - 1]?.pct;
+      return `
+        <span class="hive-trend-leg">
+          <i style="background:${ta.color}"></i>
+          <span class="hive-trend-leg-name">${escapeHtml(ta.name)}</span>
+          <b>${todayPct !== null && todayPct !== undefined ? `${todayPct}%` : "—"}</b>
+        </span>`;
+    })
+    .join("");
+  return `
+    <section class="hive-trend-card">
+      ${head}
+      <svg class="hive-trend-chart" viewBox="0 0 320 116" role="img" aria-label="${tHtml("额度趋势 · 7 天")}">
+        <line x1="${X0}" y1="${y(100)}" x2="${X1}" y2="${y(100)}" class="hive-trend-grid" />
+        <line x1="${X0}" y1="${y(50)}" x2="${X1}" y2="${y(50)}" class="hive-trend-grid" />
+        <line x1="${X0}" y1="${y(0)}" x2="${X1}" y2="${y(0)}" class="hive-trend-grid" />
+        <text x="${X0 - 5}" y="${y(100) + 3}" class="hive-trend-axis" text-anchor="end">100</text>
+        <text x="${X0 - 5}" y="${y(50) + 3}" class="hive-trend-axis" text-anchor="end">50</text>
+        <text x="${X0 - 5}" y="${y(0) + 3}" class="hive-trend-axis" text-anchor="end">0</text>
+        ${accLines}
+        ${poolSegs}
+        ${poolDot ? `<circle cx="${poolDot.cx.toFixed(1)}" cy="${poolDot.cy.toFixed(1)}" r="4" class="hive-trend-pooldot" />` : ""}
+      </svg>
+      <div class="hive-trend-days">${dayLabels}</div>
+      <div class="hive-trend-legend">${legend}</div>
+    </section>`;
+}
+
+function renderMobileContactsTab(state: ManagerSnapshot): string {
+  const conflictsHtml = renderConflictsHtml(state);
+  const query = mobileContactQuery.trim().toLowerCase();
+  const forceExpand = query.length > 0;
+  const enabledProviders = state.providers.filter((p) => p.enabled);
+
+  const filteredGroups = query
+    ? state.groupChats.filter((g) => g.name.toLowerCase().includes(query))
+    : state.groupChats;
+  // Hive gen-6: guiding card when there are no accounts at all yet.
+  const firstEnabledProvider = enabledProviders[0];
+  const contactsGuideHtml =
+    state.accounts.length === 0 && !query && firstEnabledProvider
+      ? `
+      <div class="hive-contacts-guide hive-bee-empty">
+        <div class="hive-comb hive-comb-ground" aria-hidden="true"></div>
+        ${hiveBrandBeeHtml("happy")}
+        <div class="hive-empty-title hive-display-title">${tHtml("这个蜂巢里还没有蜜蜂。")}</div>
+        <div class="hive-empty-desc">${tHtml("添加并登录一个账号后，就能在这里管理它的额度，也能在消息页直接和它聊天。")}</div>
+        <button class="btn primary hive-empty-cta" data-quick-add-provider="${escapeHtml(firstEnabledProvider.id)}" type="button">${tHtml("添加你的第一个账号")}</button>
+      </div>`
+      : "";
+  const groupsCollapsed = !forceExpand && mobileCollapsedGroups.has("groups");
+  const groupsHtml = `
+    <div class="qq-section">
+      <div class="qq-section-head" data-toggle-qq-group="groups">
+        <span class="qq-chevron ${groupsCollapsed ? "collapsed" : ""}">▾</span>
+        <span class="qq-section-icon">${ICON_GROUP}</span>
+        <span class="qq-section-title">${tHtml("我的群聊")}</span>
+        <span class="qq-section-count">${filteredGroups.length}</span>
+        <button id="create-group-btn" class="qq-head-add-btn" type="button" title="${tHtml("创建群聊")}" aria-label="${tHtml("创建群聊")}">${ICON_PLUS}</button>
+      </div>
+      ${
+        groupsCollapsed
+          ? ""
+          : `<div class="qq-section-body">
+              ${
+                filteredGroups.length === 0
+                  ? query
+                    ? `<div class="qq-empty-hint">${tHtml("无匹配群聊")}</div>`
+                    : `<div class="qq-empty-guide"><div class="qq-empty-guide-text">${tHtml("群聊可以让多个 AI 在同一个对话里分工协作、互相检查。")}</div><button class="btn primary qq-empty-cta" data-hive-create-group="1" type="button">${tHtml("创建第一个群聊")}</button></div>`
+                  : filteredGroups
+                      .map((g) => {
+                        const active = state.activeGroupId === g.id;
+                        const hasNeedsAuth = groupHasNeedsAuth(g);
+                        const avatarStack = g.members
+                          .slice(0, 3)
+                          .map((m) => {
+                            const meta = resolveMemberMeta(state, m);
+                            return renderMemberAvatarNode(
+                              state,
+                              meta.acc,
+                              meta.alias || t("成员"),
+                              "group-mini-avatar",
+                              meta.ext?.kind
+                            );
+                          })
+                          .join("");
+                        return `
+                          <div class="group-row qq-group-item ${active ? "active" : ""}" data-select-group-id="${escapeHtml(g.id)}">
+                            <div class="group-avatar-stack">
+                              ${avatarStack || `<div class="avatar custom group-mini-avatar">${tHtml("群")}</div>`}
+                            </div>
+                            <div class="group-row-meta">
+                              <div class="group-row-top">
+                                <span class="account-alias">${escapeHtml(g.name)}</span>
+                                <span class="group-count-pill">${tHtml("{0}人", g.members.length)}</span>
+                                ${hasNeedsAuth ? `<span class="quota-warning-badge low">${tHtml("待授权")}</span>` : ""}
+                              </div>
+                            </div>
+                            <div class="row-ops">
+                              <button class="action-icon-btn" data-edit-group-id="${escapeHtml(g.id)}" title="${tHtml("编辑群成员与名称")}" type="button">${ICON_EDIT}</button>
+                              <button class="action-icon-btn danger" data-delete-group-id="${escapeHtml(g.id)}" title="${tHtml("删除群聊")}" type="button">${ICON_TRASH}</button>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join("")
+              }
+            </div>`
+      }
+    </div>
+  `;
+
+  const providerSectionsHtml = enabledProviders
+    .map((p) => {
+      const groupKey = `provider:${p.id}`;
+      const allProviderAccs = state.accounts.filter((a) => a.providerId === p.id);
+      const filteredAccs = query
+        ? allProviderAccs.filter(
+            (a) =>
+              a.alias.toLowerCase().includes(query) ||
+              (a.quotaText ?? "").toLowerCase().includes(query)
+          )
+        : allProviderAccs;
+      if (query && filteredAccs.length === 0) return "";
+      const collapsed = !forceExpand && mobileCollapsedGroups.has(groupKey);
+      const authedCount = allProviderAccs.filter((a) => a.authState === "authenticated").length;
+      const countText =
+        allProviderAccs.length > 0 ? `${authedCount}/${allProviderAccs.length}` : "0";
+      return `
+        <div class="qq-section">
+          <div class="qq-section-head" data-toggle-qq-group="${escapeHtml(groupKey)}">
+            <span class="qq-chevron ${collapsed ? "collapsed" : ""}">▾</span>
+            <span class="qq-section-logo">${renderProviderLogo(p, "qq-logo-img")}</span>
+            <span class="qq-section-title">${escapeHtml(localizeProviderName(p))}</span>
+            <span class="qq-section-count">${countText}</span>
+            ${p.isCustom ? `<button class="qq-head-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" type="button" title="${tHtml("删除自定义站点")}">${ICON_TRASH}</button>` : ""}
+            <button class="qq-head-add-btn" data-quick-add-provider="${escapeHtml(p.id)}" type="button" title="${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}" aria-label="${tHtml("新增账号")}">${ICON_PLUS}</button>
+          </div>
+          ${
+            collapsed
+              ? ""
+              : `<div class="qq-section-body">
+                  ${
+                    filteredAccs.length === 0
+                      ? `<div class="qq-empty-hint">${tHtml("暂无账号，点击右侧 + 新增")}</div>`
+                      : filteredAccs
+                          .map((acc, idx) =>
+                            renderAccountRowHtml(
+                              state,
+                              acc,
+                              idx,
+                              filteredAccs.length,
+                              true,
+                              false,
+                              false,
+                              false
+                            )
+                          )
+                          .join("")
+                  }
+                </div>`
+          }
+        </div>
+      `;
+    })
+    .join("");
+
+  const extAgents = state.externalAgents ?? [];
+  const filteredExts = query
+    ? extAgents.filter(
+        (e) =>
+          e.name.toLowerCase().includes(query) ||
+          (e.model ?? "").toLowerCase().includes(query)
+      )
+    : extAgents;
+  const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
+  const extSectionHtml =
+    query && filteredExts.length === 0
+      ? ""
+      : `
+        <div class="qq-section">
+          <div class="qq-section-head" data-toggle-qq-group="external">
+            <span class="qq-chevron ${extCollapsed ? "collapsed" : ""}">▾</span>
+            <span class="qq-section-icon">${ICON_USER_PLUS}</span>
+            <span class="qq-section-title">${tHtml("API / CLI 成员")}</span>
+            <span class="qq-section-count">${filteredExts.length}</span>
+            <button id="manage-external-agents-btn" class="qq-head-manage-btn" type="button">${tHtml("管理")}</button>
+          </div>
+          ${
+            extCollapsed
+              ? ""
+              : `<div class="qq-section-body">
+                  ${
+                    filteredExts.length === 0
+                      ? `<div class="qq-empty-hint">${tHtml("暂无外部成员，点击「管理」添加 OpenAI API")}</div>`
+                      : filteredExts
+                          .map(
+                            (ext) => `
+                            <div class="im-chat-row qq-ext-item" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
+                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext.kind)}</div>
+                              <div class="im-chat-main">
+                                <div class="im-chat-top">
+                                  <span class="im-chat-name">${escapeHtml(ext.name)}</span>
+                                  <span class="group-count-pill">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+                                </div>
+                                <div class="im-chat-preview">${escapeHtml(ext.kind === "openai_api" ? `${ext.model} · ${ext.baseUrl}` : `${ext.command} ${ext.args.join(" ")}`.trim())}</div>
+                              </div>
+                            </div>
+                          `
+                          )
+                          .join("")
+                  }
+                </div>`
+          }
+        </div>
+      `;
+
+  return `
+    <div class="mobile-im-header wx-mob-header">
+      <div class="mobile-im-title" aria-hidden="true"></div>
+      <div class="mobile-im-header-actions">
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn hive-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+      </div>
+      ${renderMobileQuickMenu(state)}
+    </div>
+    <div class="hive-titlewrap">
+      <h1 class="hive-title-lg">${tHtml("账号与额度")}</h1>
+    </div>
+    <div class="mobile-search-bar wx-mob-search-bar">
+      <span class="mobile-search-icon">${ICON_SEARCH}</span>
+      <input id="mobile-contact-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索账号或群聊")}" value="${escapeHtml(mobileContactQuery)}" />
+      ${mobileContactQuery ? `<button id="mobile-contact-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
+    </div>
+    ${conflictsHtml}
+    <div class="mobile-im-scroll">
+      <div class="qq-group-list">
+        ${query ? "" : renderHiveQuotaHero(state)}
+        ${query || state.accounts.length === 0 ? "" : renderHiveQuotaTrend(state)}
+        ${contactsGuideHtml}
+        ${groupsHtml}
+        ${providerSectionsHtml}
+        ${extSectionHtml}
+      </div>
+    </div>
+  `;
+}
+
+function renderMobileMeTab(state: ManagerSnapshot): string {
+  const supportsPool = supportsAccountProxy(state.platform);
+  const poolCount = (state.proxyPools ?? []).length;
+  const extCount = (state.externalAgents ?? []).length;
+  const mePcts = state.accounts
+    .map((a) => hivePctFromAccount(a))
+    .filter((x): x is number => x !== null);
+  const meAvgPct = mePcts.length
+    ? Math.round(mePcts.reduce((a, b) => a + b, 0) / mePcts.length)
+    : null;
+  const alertCount = collectDashboardAlertItems(state).length;
+  // GEN-23 (audit T3/Q8): nyTotal is no longer read here — the Me
+  // hub's Perlu kamu cell carries no count badge; the header bell
+  // is the single counter.
+  const zoomNow = clampUiZoomPercent(state.settings.uiZoomPercent);
+
+  const cell = (
+    id: string,
+    icon: string,
+    label: string,
+    sub: string,
+    extra = "",
+  ): string => `
+          <button id="${id}" class="me-cell" type="button">
+            <span class="me-cell-icon">${icon}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${label}</span>
+              ${sub ? `<span class="me-cell-sub">${sub}</span>` : ""}
+            </span>
+            ${extra}
+            <span class="me-cell-arrow">›</span>
+          </button>`;
+  const navCell = (
+    attrs: string,
+    icon: string,
+    label: string,
+    sub: string,
+    extra = "",
+  ): string => `
+          <button ${attrs} class="me-cell" type="button">
+            <span class="me-cell-icon">${icon}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${label}</span>
+              ${sub ? `<span class="me-cell-sub">${sub}</span>` : ""}
+            </span>
+            ${extra}
+            <span class="me-cell-arrow">›</span>
+          </button>`;
+  const pageShell = (title: string, inner: string, footText: string): string => `
+    <div class="mobile-im-header wx-mob-header">
+      <button class="hive-me-back" data-me-back type="button" aria-label="${tHtml("返回")}">‹</button>
+      <div class="mobile-im-title">${title}</div>
+    </div>
+    <div class="mobile-im-scroll">
+      <div class="me-scroll-content">
+        ${inner}
+        <div class="hive-me-foot">${escapeHtml(footText)}</div>
+      </div>
+    </div>
+  `;
+  const section = (inner: string): string => `<div class="me-section">${inner}</div>`;
+  // gen10.1: iOS-switch row used by the hub settings pages (Notifikasi /
+  // Lanjutan) — the controls that used to live in the settings modal.
+  const switchRow = (
+    id: string,
+    label: string,
+    sub: string,
+    checked: boolean,
+  ): string => `
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${label}</span>
+              ${sub ? `<span class="me-cell-sub">${sub}</span>` : ""}
+            </span>
+            <input id="${id}" class="hive-ios-switch" type="checkbox" ${checked ? "checked" : ""} />
+          </div>`;
+
+  // ---- Sub-pages (gen8-B9 hub pattern) ----
+  if (hiveMePage === "akun") {
+    return pageShell(
+      tHtml("账号与额度"),
+      section(
+        cell(
+          "open-dashboard-btn",
+          ICON_DASHBOARD,
+          tHtml("额度与登录态看板"),
+          tHtml("剩余额度、Cookie 有效期总览与一键切换"),
+          alertCount > 0 ? `<span class="me-update-badge">${tHtml("{0} 提醒", alertCount)}</span>` : "",
+        ) +
+          cell(
+            "open-custom-provider-btn",
+            ICON_PLUS,
+            tHtml("自定义隔离网页站点"),
+            tHtml("添加 ChatGPT / Claude / Gemini 或任意 AI 网站"),
+            `<span class="me-cell-val">${(state.customProviders ?? []).length}</span>`,
+          ) +
+          cell(
+            "manage-external-agents-btn",
+            ICON_USER_PLUS,
+            tHtml("API / CLI 外部成员"),
+            tHtml("OpenAI 兼容接口成员管理"),
+            `<span class="me-cell-val">${extCount}</span>`,
+          ) +
+          cell("create-group-btn", ICON_GROUP, tHtml("发起多账号群聊"), tHtml("多模型并行协作")) +
+          (supportsPool
+            ? cell(
+                "proxy-pool-btn",
+                ICON_PROXY_STATUS,
+                tHtml("代理池管理"),
+                tHtml("为协议请求与账号分配代理池"),
+                `<span class="me-cell-val">${poolCount}</span>`,
+              )
+            : ""),
+      ),
+      t("所有账号的剩余额度、登录状态与切换都在这里管理。"),
+    );
+  }
+
+  if (hiveMePage === "tampilan") {
+    const lang = getLanguage();
+    return pageShell(
+      tHtml("外观与语言"),
+      section(
+        cell("theme-toggle-btn", themeIcon(themeMode), tHtml("外观主题"), "", `<span class="me-cell-val">${themeLabel(themeMode)}</span>`) +
+          `
+          <div class="me-cell hive-me-row hive-lang-row">
+            <span class="me-cell-icon">${ICON_SETTINGS}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("界面语言")}</span>
+              <span class="me-cell-sub">Bahasa Indonesia · English · 简体中文</span>
+            </span>
+            <select id="hive-lang-select" class="modal-input setting-select hive-lang-select">
+              <option value="id" lang="id" ${lang === "id" ? "selected" : ""}>Bahasa Indonesia</option>
+              <option value="en" lang="en" ${lang === "en" ? "selected" : ""}>English</option>
+              <option value="zh-CN" lang="zh-CN" ${lang === "zh-CN" ? "selected" : ""}>简体中文</option>
+            </select>
+          </div>
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-icon hive-aa-icon" aria-hidden="true">Aa</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("字体与界面缩放")}</span>
+              <span class="me-cell-sub">${UI_ZOOM_MIN}%–${UI_ZOOM_MAX}%</span>
+            </span>
+            <input id="hive-set-zoom-slider" class="hive-set-slider" type="range" min="${UI_ZOOM_MIN}" max="${UI_ZOOM_MAX}" step="${UI_ZOOM_STEP}" value="${zoomNow}" />
+            <span id="hive-set-zoom-pct" class="me-cell-val">${zoomNow}%</span>
+          </div>` +
+          // gen12: external links from Web mode in a Custom Tab.
+          switchRow(
+            "hive-set-customtab-toggle",
+            tHtml("Buka link di dalam aplikasi"),
+            tHtml("Link dari mode Web dibuka di tab dalam aplikasi, bukan pindah ke browser"),
+            state.settings.openLinksInCustomTab ?? false,
+          ),
+      ),
+      t("主题、语言与界面大小只影响本机显示，不影响账号数据。"),
+    );
+  }
+
+  if (hiveMePage === "data") {
+    return pageShell(
+      tHtml("数据与同步"),
+      section(
+        cell("sync-btn", ICON_SYNC, tHtml("多端加密同步"), tHtml("局域网 / WebDAV / 文件导入导出")) +
+          cell(
+            "open-prompt-templates-btn",
+            ICON_TEMPLATE,
+            tHtml("Prompt 快捷指令模板"),
+            tHtml("在对话输入 / 快速调用常用提示词"),
+            `<span class="me-cell-val">${(state.promptTemplates ?? []).length}</span>`,
+          ) +
+          navCell(
+            'data-hive-panel="media"',
+            ICON_HIVE_MEDIA,
+            "Media Vault",
+            tHtml("对话媒体与网页下载"),
+          ),
+      ),
+      t("同步会把账号与登录态加密后在设备之间搬运；媒体库收集所有对话生成的文件。"),
+    );
+  }
+
+  if (hiveMePage === "notifikasi") {
+    // GEN-10.1: this page IS the notification settings now — the real
+    // controls moved here from the old app-settings modal (same
+    // update_app_settings storage keys, applied immediately). Adam's
+    // saved values (volume, preset, custom sound) carry over untouched
+    // because every control reads from state.settings.
+    const st = state.settings;
+    const ntfOn = st.replyNotificationEnabled ?? true;
+    const sndOn = st.replySoundEnabled ?? true;
+    const bgOnly = Boolean(st.notifyOnlyWhenBackground);
+    const vol = Math.max(10, Math.min(100, st.replySoundVolume ?? 85));
+    const curPreset = resolveReplySoundPreset(st.replySoundPreset);
+    const hasCustomSound = Boolean(st.replySoundCustomDataUrl);
+    const soundName = hasCustomSound
+      ? st.replySoundCustomName || t("自定义通知音")
+      : `${t("内置")} · ${t(curPreset.label)}`;
+    return pageShell(
+      tHtml("通知"),
+      (hiveSettingsError
+        ? `<div class="update-error-box" role="alert">${escapeHtml(hiveSettingsError)}</div>`
+        : "") +
+        section(
+          `
+          <button id="hive-set-test-notify-btn" class="me-cell hive-me-row hive-set-action-row" type="button">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("测试通知")}</span>
+              <span class="me-cell-sub">${tHtml("消息提醒与提示音（协议直聊 / 群聊回复）")}</span>
+            </span>
+          </button>` +
+            switchRow(
+              "hive-set-notify-toggle",
+              tHtml("AI 回复时弹出系统通知"),
+              "",
+              ntfOn,
+            ) +
+            switchRow(
+              "hive-set-sound-toggle",
+              tHtml("AI 回复时播放提示音"),
+              "",
+              sndOn,
+            ) +
+            switchRow(
+              "hive-set-bgonly-toggle",
+              tHtml("仅窗口后台或非当前会话时提醒"),
+              "",
+              bgOnly,
+            ) +
+            switchRow(
+              "hive-set-webwatch-finished-toggle",
+              tHtml("网页回复完成时提醒"),
+              tHtml("网页模式下，AI 在网页里答完后通知你"),
+              st.webWatchFinishedEnabled ?? true,
+            ) +
+            switchRow(
+              "hive-set-webwatch-approval-toggle",
+              tHtml("网页需要你确认时提醒"),
+              tHtml("网页里出现待确认操作时通知你，并收进「需要你处理」"),
+              st.webWatchApprovalEnabled ?? true,
+            ) +
+            `
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("应用内完成提醒")}</span>
+              <span class="me-cell-sub">${tHtml("群聊任务完成时在应用内提醒")}</span>
+            </span>
+            <input id="hive-ntf-toggle" class="hive-ios-switch" type="checkbox" ${hiveNotifyEnabled() ? "checked" : ""} />
+          </div>`,
+        ) +
+        `<div class="me-section-title">${tHtml("提示音")}</div>` +
+        section(
+          `
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("提示音音量")}</span>
+            </span>
+            <input id="hive-set-volume" class="hive-set-slider" type="range" min="10" max="100" step="5" value="${vol}" />
+            <span id="hive-set-volume-pct" class="me-cell-val">${vol}%</span>
+            <button id="hive-set-preview-btn" class="mini-btn" type="button">${tHtml("试听")}</button>
+          </div>
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("内置音效")}</span>
+            </span>
+            <span class="notify-sound-presets">${REPLY_SOUND_PRESETS.map(
+              (preset) =>
+                `<button class="notify-preset-btn${!hasCustomSound && curPreset.id === preset.id ? " active" : ""}" type="button" data-hive-sound-preset="${preset.id}">${tHtml(preset.label)}</button>`,
+            ).join("")}</span>
+          </div>
+          <div class="me-cell hive-me-row">
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("通知音效")}</span>
+              <span class="me-cell-sub">${escapeHtml(soundName)}</span>
+            </span>
+            <input id="hive-set-sound-file" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm" hidden />
+            <button id="hive-set-pick-sound-btn" class="mini-btn" type="button">${tHtml("选择音频")}</button>
+            ${hasCustomSound ? `<button id="hive-set-clear-sound-btn" class="mini-btn" type="button">${tHtml("恢复默认")}</button>` : ""}
+          </div>
+          <div class="hive-set-hint">${tHtml("内置 4 套通知音效，也可上传 MP3 / WAV / M4A / OGG 自定义音频（2MB 以内）。")}</div>`,
+        ),
+      t("有新回复时是否提醒、是否发声，在这里统一设置。"),
+    );
+  }
+
+  if (hiveMePage === "lanjutan") {
+    // GEN-10.1: the technical toggles from the old settings modal live
+    // here now (same storage keys, applied immediately). Proxy pools
+    // stay in Akun & Kuota — exactly one home per setting.
+    return pageShell(
+      tHtml("高级与服务器"),
+      section(
+        switchRow(
+          "hive-set-auto-approve",
+          tHtml("自动审批权限请求（协议模式）"),
+          tHtml("开启后，单聊/群聊协议模式的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。"),
+          Boolean(state.settings.autoApprove),
+        ) +
+          switchRow(
+            "hive-set-proto-transport",
+            tHtml("启用协议直连加速（Hark / Muse / Cue / 小豆，失败自动回退 WebView）"),
+            "",
+            state.settings.enableProtocolTransport ?? true,
+          ),
+      ) +
+        section(
+          // GEN-26 (audit K4): ONE update row — the gen-25 Hive
+          // updater. The upstream "Cek update" row is removed and the
+          // version appears exactly once, in this row's sub-line.
+          cell(
+            "hive-check-update-btn",
+            ICON_UPDATE,
+            tHtml("检查 Hive 更新"),
+            hiveUpdateRowSub(),
+          ) +
+            navCell('data-hive-panel="server"', ICON_HIVE_SPACES, "Server", tHtml("远程服务器会话")),
+        ),
+      t("技术性选项集中在这里。远程服务器让页面保存在云端，退出应用也不会重新加载。"),
+    );
+  }
+
+  // ---- Hub (profile header + Hive features + categories) ----
+  // GEN-24 (Blueprint §4.8 + HDL 1.2): the profile card is a brand
+  // surface — brand bee in a honey hex, the lattice in its corner
+  // (K1 slot c), Adam's name in Fraunces, and ONE summary line. The
+  // old three-stat strip is gone (§5 gen-24 removal: no stat row
+  // duplicating what the Akun tab already says). Spaces and Papan
+  // Tugas cells are gone with their features (brief §3 pruning).
+  const profileSummary =
+    t("{0} 个账号 · {1} 个群聊", state.accounts.length, state.groupChats.length) +
+    (meAvgPct !== null ? ` · pool ${meAvgPct}%` : "");
+  return `
+    <div class="hive-titlewrap hive-titlewrap-me">
+      <h1 class="hive-title-lg">${tHtml("我")}</h1>
+    </div>
+    <div class="mobile-im-scroll">
+      <div class="me-scroll-content">
+        ${renderHiveUpdateBanner()}
+        <div class="me-profile-card hive-profile-card">
+          <div class="hive-comb hive-comb-profile" aria-hidden="true"></div>
+          <span class="hive-profile-bee" aria-hidden="true"><svg viewBox="0 0 48 48" class="hive-bee-svg">${hiveBeeFaceInner("happy", false)}</svg></span>
+          <div class="me-profile-meta">
+            <div class="me-profile-name hive-profile-name">Adam</div>
+            <div class="hive-profile-sub">${escapeHtml(profileSummary)}</div>
+          </div>
+        </div>
+
+        <div class="me-section-title">Hive</div>
+        <div class="me-section">
+          ${navCell('data-hive-panel="needsyou"', ICON_NEEDS_YOU, tHtml("需要你处理"), tHtml("失败发送、待确认与需重新登录都集中在这里"), "")}
+          ${navCell('data-hive-panel="media"', ICON_HIVE_MEDIA, "Media Vault", tHtml("对话媒体与网页下载"))}
+          ${navCell('data-hive-panel="avatars"', ICON_HIVE_AVATARS, "Foto Akun", tHtml("头像照片与颜色"))}
+          ${navCell('data-hive-panel="server"', ICON_HIVE_SPACES, "Server", tHtml("远程服务器会话"))}
+        </div>
+
+        <div class="me-section-title">${tHtml("设置")}</div>
+        <div class="me-section">
+          ${navCell('data-me-page="akun"', ICON_DASHBOARD, tHtml("账号与额度"), tHtml("看板、自定义站点、外部成员、群聊与代理池"))}
+          ${navCell('data-me-page="tampilan"', ICON_THEME_SYSTEM, tHtml("外观与语言"), tHtml("主题、界面语言与缩放"))}
+          ${navCell('data-me-page="data"', ICON_SYNC, tHtml("数据与同步"), tHtml("多端同步、快捷模板与媒体库"))}
+          ${navCell('data-me-page="notifikasi"', ICON_CHAT_BUBBLE, tHtml("通知"), tHtml("回复提醒与提示音"))}
+          ${navCell('data-me-page="lanjutan"', ICON_SETTINGS, tHtml("高级与服务器"), tHtml("应用设置、更新、交流群与远程服务器"))}
+        </div>
+
+        <div class="hive-me-foot">${tHtml("每个分组打开后，页面底部都有一句说明，讲清这一组是做什么的。")}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDownloadToast(): string {
+  if (!downloadToast) return "";
+  const isStarted = downloadToast.status === "started";
+  const isDone = downloadToast.status === "completed";
+  const isFail = downloadToast.status === "failed";
+  const label = isStarted
+    ? t("正在下载：{0}", downloadToast.filename)
+    : isDone
+      ? t("下载完成：{0}", downloadToast.filename)
+      : t("下载失败：{0}{1}", downloadToast.filename, downloadToast.error ? `（${downloadToast.error}）` : "");
+  return `
+    <div id="download-toast" class="download-toast ${isFail ? "error" : isDone ? "success" : ""}" role="status" aria-live="polite">
+      <span class="download-toast-text" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+      ${isDone ? `<button id="download-reveal-btn" class="download-toast-action" data-download-id="${downloadToast.id}" type="button">${tHtml("在文件夹中显示")}</button>` : ""}
+      <button id="download-close-btn" class="download-toast-close" type="button" aria-label="${tHtml("关闭下载提示")}">✕</button>
+    </div>
+  `;
+}
+
+function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
+  if (!acc) return false;
+  if (acc.providerId === "xiaodou" || acc.providerId === "dot") return true;
+  if (acc.authState !== "authenticated") return false;
+  return (
+    acc.providerId === "cue" ||
+    ((acc.providerId === "hark" || acc.providerId === "muse") && Boolean(acc.lightweightChat))
+  );
+}
+
+// GEN-28: Gemini Direct-via-Relay (experimental). A custom-site
+// account whose provider entry URL points at gemini.google.com can
+// chat through the account's own web page, driven in the background
+// by the Rust relay (send_relay_direct_message). Mobile only — the
+// relay rides the Android WebView session.
+function relayProviderHost(
+  acc: AccountRecord | undefined,
+  snap: ManagerSnapshot | null | undefined
+): string | null {
+  if (!acc || !snap) return null;
+  const prov = (snap.providers ?? []).find((p) => p.id === acc.providerId);
+  if (!prov?.entryUrl) return null;
+  try {
+    return new URL(prov.entryUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function relayDirectSupported(
+  acc: AccountRecord | undefined,
+  snap: ManagerSnapshot | null | undefined
+): boolean {
+  if (!acc || !snap) return false;
+  if (!acc.providerId.startsWith("custom-")) return false;
+  if (!isMobilePlatform(snap.platform)) return false;
+  const host = relayProviderHost(acc, snap);
+  return host === "gemini.google.com" || Boolean(host?.endsWith(".gemini.google.com"));
+}
+
+function usesRelayDirectStage(
+  acc: AccountRecord | undefined,
+  snap: ManagerSnapshot | null | undefined
+): boolean {
+  return Boolean(acc && acc.relayDirectEnabled === true && relayDirectSupported(acc, snap));
+}
+
+type DirectShellConfig = {
+  providerId: ProviderId;
+  uuid: string;
+  personaColor?: string | null;
+  displayName: string;
+  avatarHtml: string;
+  badgeHtml: string;
+  subHtml: string;
+  presenceDotHtml?: string;
+  modeSegHtml?: string;
+  quotaPillHtml?: string;
+  headerSubHtml?: string;
+  headerChipsHtml?: string;
+  limitBannerHtml?: string;
+  quotaHairlinePct?: number | null;
+  quotaHairlineStatus?: HiveQuotaStatus | null;
+  cueAgentBarHtml?: string;
+  extraHeaderActionsHtml: string;
+  drawerHtml?: string;
+  emptyTitle: string;
+  emptyDesc: string;
+  isModal: boolean;
+  canSwitchWebView: boolean;
+  logoutBtnHtml?: string;
+  relayDirect?: boolean;
+  relayHost?: string | null;
+};
+
+async function copyTextWithFlash(text: string, btn: HTMLElement | null, doneLabel = t("已复制")): Promise<void> {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) {
+      // GEN-23: icon-only buttons (the quiet copy icon) have no text
+      // to flash — swapping textContent would erase the SVG. Flash
+      // only when the button actually carries a text label.
+      const prev = btn.textContent;
+      if (prev && prev.trim()) {
+        btn.textContent = doneLabel;
+        setTimeout(() => {
+          if (btn.isConnected) {
+            btn.textContent = prev;
+          }
+        }, 1200);
+      }
+    }
+  } catch {
+    // ignore clipboard failures in restricted views
+  }
+}
+
+function formatConversationMarkdown(title: string, messages: GroupChatMessage[]): string {
+  const exportedAt = new Date().toLocaleString(getLanguage());
+  const lines: string[] = [`# ${title}`, "", t("> 导出时间：{0}", exportedAt), ""];
+  for (const m of messages) {
+    const timeStr = new Date(m.createdAtMs).toLocaleString(getLanguage());
+    const who = m.role === "user" ? t("我") : m.senderName || t("助手");
+    lines.push(`### ${who}（${timeStr}）`, "");
+    if (m.content.trim()) {
+      lines.push(m.content.trim(), "");
+    }
+    if ((m.media ?? []).length > 0) {
+      for (const att of m.media ?? []) {
+        lines.push(t("- 附件：{0} ({1})", att.name || att.kind, att.url));
+      }
+      lines.push("");
+    }
+    if (m.error) {
+      lines.push(t("> 状态说明：{0}", tBackend(m.error)), "");
+    }
+    lines.push("---", "");
+  }
+  return lines.join("\n");
+}
+
+async function exportConversationMarkdown(
+  filename: string,
+  title: string,
+  messages: GroupChatMessage[],
+  onStatus?: (msg: string) => void
+): Promise<void> {
+  if (messages.length === 0) return;
+  const content = formatConversationMarkdown(title, messages);
+  try {
+    const res = await invoke<{
+      filename: string;
+      savedPath: string | null;
+      downloadId: number | null;
+    }>("export_chat_markdown", { filename, content });
+    if (res.savedPath) {
+      if (snapshot) {
+        snapshot.notice = t("已导出至：{0}", res.savedPath);
+        rerenderPreservingScroll();
+      }
+      return;
+    }
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename || filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    await navigator.clipboard.writeText(content).catch(() => {});
+    if (snapshot) {
+      snapshot.notice = t("已导出 Markdown（并复制到剪贴板）");
+      rerenderPreservingScroll();
+    }
+  } catch (err) {
+    onStatus?.(String(err));
+  }
+}
+
+let cueRoleComposerOpen = false;
+let cueRoleNameDraft = "";
+let cueRoleSessionDraft = "";
+let cueRolePromptDraft = "";
+
+/* ---------- GEN-17: approval outcomes (decided state) ----------
+   When a direct approval is decided — in the chat card or in the
+   "Perlu kamu" room — Rust takes pendingApproval off the message and
+   resumes the turn, so the snapshot itself keeps no trace of the
+   outcome. This small local store remembers it (per provider:uuid:
+   msgId → allowed?) so the chat card can settle into a non-
+   interactive "Diizinkan / Ditolak" row, whichever surface decided
+   it. Persisted like the other Hive local stores; capped at 100. */
+const HIVE_APPROVAL_OUTCOMES_KEY = "v17.approvals.v1";
+const hiveApprovalOutcomes = new Map<string, boolean>();
+try {
+  const rawOutcomes = JSON.parse(
+    localStorage.getItem(HIVE_APPROVAL_OUTCOMES_KEY) || "{}"
+  ) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(rawOutcomes)) {
+    if (typeof v === "boolean") hiveApprovalOutcomes.set(k, v);
+  }
+} catch {
+  /* corrupted store: start clean */
+}
+
+function hiveApprovalOutcomeKey(providerId: string, uuid: string, msgId: string): string {
+  return `${providerId}:${uuid}:${msgId}`;
+}
+
+function hiveRecordApprovalOutcome(
+  providerId: string,
+  uuid: string,
+  msgId: string,
+  allowed: boolean
+): void {
+  hiveApprovalOutcomes.set(hiveApprovalOutcomeKey(providerId, uuid, msgId), allowed);
+  while (hiveApprovalOutcomes.size > 100) {
+    const oldest = hiveApprovalOutcomes.keys().next().value;
+    if (oldest === undefined) break;
+    hiveApprovalOutcomes.delete(oldest);
+  }
+  try {
+    localStorage.setItem(
+      HIVE_APPROVAL_OUTCOMES_KEY,
+      JSON.stringify(Object.fromEntries(hiveApprovalOutcomes))
+    );
+  } catch {
+    /* storage full/blocked: the in-memory map still works */
+  }
+}
+
+/* GEN-17: the backend builds approval option labels in English
+   ("Allow", "Deny", … — see map_muse_decision_option in Rust). The
+   canonical ones are localized here so the chat card and the room
+   show the same wording; free-form provider labels (Hark) pass
+   through untouched, exactly like the room always rendered them. */
+function hiveApprovalOptionLabel(opt: DirectApprovalOption): string {
+  switch (opt.label) {
+    case "Allow":
+      return t("允许");
+    case "Deny":
+      return t("拒绝");
+    case "Allow once":
+      return t("允许一次");
+    case "Allow for this task":
+      return t("本次任务内允许");
+    case "Always allow":
+      return t("始终允许");
+    case "Always deny":
+      return t("始终拒绝");
+    default:
+      return opt.label;
+  }
+}
+
+function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): string {
+  const directChat: CueDirectChatRecord | undefined = (state.cueDirectChats ?? []).find(
+    (c) => (c.providerId ?? "cue") === cfg.providerId && c.accountUuid === cfg.uuid
+  );
+  const allMessages = directChat?.messages ?? [];
+  const q = directSearchQuery.trim().toLowerCase();
+  const messages = q
+    ? allMessages.filter(
+        (m) =>
+          m.content.toLowerCase().includes(q) ||
+          (m.senderName ?? "").toLowerCase().includes(q)
+      )
+    : allMessages;
+  const draftKey = `${cfg.providerId}:${cfg.uuid}`;
+  const draftVal = cueDirectDrafts[draftKey] ?? "";
+  const attached = directAttachedFiles[draftKey] ?? [];
+  const supportsBinaryUpload =
+    cfg.providerId === "hark" || cfg.providerId === "muse" || Boolean(cfg.relayDirect);
+  const hasBusyMsg = allMessages.some(
+    (m) => m.status === "sending" || m.status === "streaming" || m.status === "queued"
+  );
+
+  // GEN-16: widget-note / choice-chip state, derived from the
+  // unfiltered history (no extra state to keep in sync). The re-ask
+  // button is live only on the newest assistant reply when no user
+  // message follows it; choice chips belong to the newest assistant
+  // reply carrying a pick-list and settle (disabled) once the user
+  // has answered anything after it.
+  let lastUserIdx = -1;
+  let lastAssistantIdx = -1;
+  allMessages.forEach((m, i) => {
+    if (m.role === "user") lastUserIdx = i;
+    else if (m.role === "assistant") lastAssistantIdx = i;
+  });
+  const liveAssistantId =
+    lastAssistantIdx > lastUserIdx ? (allMessages[lastAssistantIdx]?.id ?? null) : null;
+  let chipTargetId: string | null = null;
+  let chipTargetOptions: HiveChoiceOption[] | null = null;
+  let chipTargetIdx = -1;
+  // GEN-22: an assistant reply whose prompting user message is our
+  // own canned re-ask IS the choices answer — parse it leniently
+  // (bold names, dash descriptions, bullets, longer items). Any other
+  // reply keeps the conservative gen-16 detector.
+  const isReaskAnswerAt = (idx: number): boolean => {
+    for (let j = idx - 1; j >= 0; j--) {
+      const pm = allMessages[j];
+      if (pm.role === "user") return hiveIsReaskText(pm.content);
+      if (pm.role !== "assistant") return false;
+    }
+    return false;
+  };
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.role !== "assistant" || m.status !== "done") continue;
+    const clean = stripHatchWidgetTokens(m.content).clean;
+    const opts = isReaskAnswerAt(i)
+      ? (parseReaskChoiceOptions(clean) ?? detectChoiceOptions(clean))
+      : detectChoiceOptions(clean);
+    if (opts) {
+      chipTargetId = m.id;
+      chipTargetOptions = opts;
+      chipTargetIdx = i;
+      break;
+    }
+  }
+  const chipsLive = chipTargetId !== null && chipTargetIdx > lastUserIdx;
+
+  const isMobile = isMobilePlatform(state.platform);
+  let prevDirectMsgMs: number | null = null;
+  let prevDirectRole: string | null = null;
+  const msgsHtml =
+    allMessages.length === 0
+      ? `
+        <div class="group-empty-chat">
+          <div class="group-empty-title">${escapeHtml(cfg.emptyTitle)}</div>
+          <div class="group-empty-desc">${escapeHtml(cfg.emptyDesc)}</div>
+        </div>
+      `
+      : messages.length === 0
+        ? `
+          <div class="group-empty-chat">
+            <div class="group-empty-title">${tHtml("未找到匹配消息")}</div>
+            <div class="group-empty-desc">${tHtml("关键词「{0}」无命中结果。", escapeHtml(directSearchQuery))}</div>
+          </div>
+        `
+        : messages
+            .map((msg) => {
+              const showTimeDivider = shouldShowChatTimeDivider(prevDirectMsgMs, msg.createdAtMs);
+              prevDirectMsgMs = msg.createdAtMs;
+              // GEN-10: Telegram-style tight grouping — a message that
+              // follows another from the same side without a time divider
+              // is rendered as a continuation (no repeated avatar/name,
+              // tighter spacing).
+              const directGrouped = !showTimeDivider && prevDirectRole === msg.role;
+              prevDirectRole = msg.role;
+              const timeDividerHtml = showTimeDivider
+                ? `<div class="chat-time-divider"><span>${escapeHtml(formatChatDividerTime(msg.createdAtMs))}</span></div>`
+                : "";
+              if (msg.role === "user") {
+                const userMedia = msg.media ?? [];
+                const userMediaHtml =
+                  userMedia.length > 0
+                    ? `<div class="direct-user-media">
+                        ${userMedia
+                          .map((m) =>
+                            m.kind === "image" && m.url
+                              ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />`
+                              : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`
+                          )
+                          .join("")}
+                      </div>`
+                    : "";
+                // GEN-27: a re-ask Hive sent itself (widget auto
+                // re-ask) is labelled as automatic — never disguised
+                // as a message Adam typed.
+                const autoNoteHtml = hiveIsAutoSentMsg(msg.id)
+                  ? `<div class="hive-auto-note">${tHtml("由 Hive 自动发送")}</div>`
+                  : "";
+                return `
+                  ${timeDividerHtml}
+                  <div class="group-msg user ${directGrouped ? "is-grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">
+                    <div class="group-msg-user-col">
+                      ${autoNoteHtml}
+                      <div class="group-bubble user">
+                        ${userMediaHtml}
+                        ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, [])}</div>` : ""}
+                      </div>
+                      <div class="hive-msg-caption">${msg.content.trim() ? `<button class="mini-link-btn hive-msg-copy" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button" aria-label="${tHtml("复制")}" title="${tHtml("复制")}">${ICON_COPY}</button>` : ""}<span>${escapeHtml(formatShortTime(msg.createdAtMs))}</span></div>
+                    </div>
+                    ${renderUserAvatarHtml()}
+                  </div>
+                `;
+              }
+              // GEN-10: only in-flight states keep a pill. Terminal states
+              // (error / needs_auth / waiting_approval) render as compact
+              // inline rows under the message instead — no giant cards.
+              const statusPill =
+                msg.status === "sending"
+                  ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`
+                  : msg.status === "streaming"
+                    ? `<span class="group-status-pill streaming">${tHtml("输入中…")}</span>`
+                    : "";
+              const mediaItems = msg.media ?? [];
+              const mediaHtml =
+                mediaItems.length > 0
+                  ? `<div class="group-msg-media">
+                      ${mediaItems
+                        .map((m) => {
+                          if (m.kind === "image") {
+                            return `<a class="group-media-img-link" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer"><img class="group-media-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
+                          }
+                          if (m.kind === "video") {
+                            return `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>`;
+                          }
+                          return `<a class="group-media-file" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
+                        })
+                        .join("")}
+                    </div>`
+                  : "";
+              // GEN-16: the raw Muse-app widget token is never
+              // rendered — the text renders token-free and the bubble
+              // gains the slim re-ask note instead.
+              const widgetStrip = stripHatchWidgetTokens(msg.content);
+              const displayContent = widgetStrip.clean;
+              const bodyContent =
+                displayContent.trim() || mediaHtml
+                  ? `${displayContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayContent, [])}</div>` : ""}${mediaHtml}`
+                  : msg.status === "sending"
+                    ? `<div class="group-msg-pending">${tHtml("已建立连接，正在思考…")}</div>`
+                    : msg.status === "streaming"
+                      ? `<div class="group-msg-pending">${tHtml("正在输入回复内容…")}</div>`
+                      : "";
+              // GEN-27: the fallback button's gate no longer scans
+              // the whole history for a busy message (any unrelated
+              // in-flight status suppressed it); it is live exactly
+              // while its own reply is the newest, settled one and
+              // Hive's automatic re-ask has not already handled it.
+              const widgetNoteHtml = widgetStrip.found
+                ? renderHatchWidgetNote(
+                    msg.id === liveAssistantId &&
+                      msg.status === "done" &&
+                      !hiveWidgetAutoHandled(msg.id),
+                  )
+                : "";
+              // GEN-16: tappable choice chips under the newest
+              // pick-list reply; settled (disabled) once answered.
+              const chipsHtml =
+                msg.id === chipTargetId && chipTargetOptions
+                  ? `<div class="hive-choice-chips ${chipsLive ? "" : "is-settled"}">${chipTargetOptions
+                      .map(
+                        (opt) =>
+                          `<button class="hive-choice-chip" data-hive-choice="${escapeHtml(opt.send)}" type="button" ${chipsLive && !hasBusyMsg ? "" : "disabled"}>${escapeHtml(opt.label)}</button>`
+                      )
+                      .join("")}</div>`
+                  : "";
+              // GEN-28: settled relay replies carry a small origin
+              // marker so it stays visible the answer came through
+              // the account's Gemini web page, not a native API.
+              const relayMarkerHtml =
+                cfg.relayDirect && msg.status === "done"
+                  ? `<div class="hive-relay-marker">${escapeHtml(t("via relay web · {0}", cfg.relayHost || "gemini.google.com"))}</div>`
+                  : "";
+              // GEN-17: an approval is decided in place — a compact
+              // inline card (summary + the request's own options as
+              // buttons) wired to resolve_direct_approval, the same
+              // command the "Perlu kamu" room uses. Both surfaces read
+              // the same snapshot, so a decision on either side
+              // resolves the other; Rust takes pendingApproval off the
+              // message while resolving, so a second decision is
+              // impossible. Once decided, the card settles into a
+              // non-interactive outcome row (see hiveApprovalOutcomes).
+              const approvalOutcome = hiveApprovalOutcomes.get(
+                hiveApprovalOutcomeKey(cfg.providerId, cfg.uuid, msg.id)
+              );
+              const approvalHtml =
+                msg.status === "waiting_approval" && msg.pendingApproval
+                  ? `<div class="hive-approval-inline">
+                      <div class="hive-approval-inline-head">
+                        <span class="hive-approval-note-badge" aria-hidden="true">!</span>
+                        <span class="hive-approval-inline-title">${tHtml("待授权确认")}</span>
+                      </div>
+                      <div class="hive-approval-inline-summary">${escapeHtml(msg.pendingApproval.summary)}</div>
+                      <div class="hive-approval-inline-actions">
+                        ${msg.pendingApproval.options
+                          .map(
+                            (opt) =>
+                              `<button class="hive-approval-btn ${opt.destructive ? "is-deny" : "is-allow"}" data-approve-msg-id="${escapeHtml(msg.id)}" data-approve-decision="${escapeHtml(opt.decision)}" data-approve-allowed="${opt.destructive ? "0" : "1"}" type="button" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(hiveApprovalOptionLabel(opt))}</button>`
+                          )
+                          .join("")}
+                      </div>
+                    </div>`
+                  : approvalOutcome !== undefined
+                    ? `<div class="hive-approval-settled ${approvalOutcome ? "is-allow" : "is-deny"}"><span class="hive-approval-settled-mark" aria-hidden="true">${approvalOutcome ? "✓" : "✕"}</span><span>${approvalOutcome ? tHtml("已允许") : tHtml("已拒绝")}</span></div>`
+                    : "";
+              // GEN-10: failed / needs-auth turns render as the normal
+              // message plus a compact inline failed row (small red
+              // marker + two small text actions), WA/Telegram-style.
+              // The raw backend error text is deliberately NOT rendered
+              // as a block any more — this also covers failed messages
+              // stored by older builds (e.g. the Chinese "Muse Noise"
+              // card), which now collapse into this same compact row.
+              const errHtml =
+                msg.status === "error" || msg.status === "needs_auth"
+                  ? `<div class="hive-msg-failed ${msg.status === "needs_auth" ? "is-auth" : ""}">
+                      <span class="hive-msg-failed-mark" aria-hidden="true">!</span>
+                      <span class="hive-msg-failed-label">${msg.status === "needs_auth" ? tHtml("需重新授权") : tHtml("发送失败")}</span>
+                      <span class="hive-msg-failed-actions">
+                        <button class="hive-msg-failed-act" data-direct-retry-msg-id="${escapeHtml(msg.id)}" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重试")}</button>
+                        ${cfg.canSwitchWebView ? `<button class="hive-msg-failed-act direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("切回网页端处理")}</button>` : ""}
+                      </span>
+                    </div>`
+                  : "";
+              const cancelBtnHtml =
+                msg.status === "sending" || msg.status === "streaming" || msg.status === "queued"
+                  ? `<button class="mini-link-btn" data-direct-cancel-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("停止")}</button>`
+                  : "";
+              const copyBtnHtml = msg.content.trim()
+                ? `<button class="mini-link-btn hive-msg-copy" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button" aria-label="${tHtml("复制")}" title="${tHtml("复制")}">${ICON_COPY}</button>`
+                : "";
+              const metaParts = [
+                `<span class="group-msg-name">${escapeHtml(cfg.displayName)}</span>`,
+                statusPill,
+                cancelBtnHtml,
+              ]
+                .filter(Boolean)
+                .join("");
+              return `
+                ${timeDividerHtml}
+                <div class="group-msg assistant ${directGrouped ? "is-grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">
+                  <div class="group-msg-avatar">${cfg.avatarHtml}</div>
+                  <div class="group-msg-main">
+                    ${metaParts ? `<div class="group-msg-meta">${metaParts}</div>` : ""}
+                    <div class="group-bubble assistant ${msg.status === "needs_auth" || msg.status === "waiting_approval" ? "needs-auth" : msg.status === "error" ? "has-error" : ""}">
+                      ${bodyContent}
+                      ${widgetNoteHtml}
+                      ${approvalHtml}
+                      ${errHtml}
+                    </div>
+                    ${chipsHtml}
+                    ${relayMarkerHtml}
+                    <div class="hive-msg-foot"><span class="group-msg-time">${escapeHtml(formatShortTime(msg.createdAtMs))}</span>${copyBtnHtml}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+  const canNewTopic = allMessages.length > 0 || Boolean(directChat?.threadUrl);
+  const wrapTag = cfg.isModal ? "div" : "main";
+  const wrapClass = cfg.isModal
+    ? "modal-card cue-stage-modal cue-direct-modal"
+    : "group-chat-stage cue-direct-stage";
+  const attachRowHtml =
+    attached.length > 0
+      ? `<div class="direct-attach-row">${attached
+          .map(
+            (f, idx) =>
+              `<span class="direct-attach-chip">${f.previewDataUrl ? `<img class="direct-attach-thumb" src="${escapeHtml(f.previewDataUrl)}" alt="" />` : ""}<span>${escapeHtml(f.name)}</span><button class="direct-attach-remove" data-remove-attach-idx="${idx}" type="button" aria-label="${tHtml("移除附件")}">×</button></span>`
+          )
+          .join("")}</div>${
+          cfg.relayDirect
+            ? `<div class="direct-relay-note">${tHtml("Lampiran relay bersifat eksperimen — foto dikirim lewat halaman web Gemini.")}</div>`
+            : ""
+        }`
+      : "";
+  const fileAcceptAttr = supportsBinaryUpload
+    ? ""
+    : ' accept=".txt,.md,.markdown,.json,.yaml,.yml,.toml,.xml,.csv,.log,.ts,.tsx,.js,.jsx,.rs,.py,.go,.java,.kt,.swift,.c,.cpp,.h,.css,.scss,.html,.sql,.sh,.zsh,.env,.conf,.ini"';
+  const attachTitle = cfg.relayDirect
+    ? t("Lampiran relay bersifat eksperimen — foto dikirim lewat halaman web Gemini.")
+    : supportsBinaryUpload
+      ? t("附加图片、文件或文本代码（最多 3 个，单文件 ≤ 8MB）")
+      : t("附加文本或代码文件（最多 3 个，单文件 ≤ 60KB）");
+  const inputPlaceholder = isMobile
+    ? t("给 {0} 发消息…", cfg.displayName)
+    : supportsBinaryUpload
+      ? t("给 {0} 发消息（支持图片/文件拖入或粘贴截图，Enter 发送，Shift+Enter 换行）", cfg.displayName)
+      : t("给 {0} 发消息（支持拖入代码/文本文件，Enter 发送，Shift+Enter 换行）", cfg.displayName);
+
+  const archivedTopics: DirectChatTopic[] = directChat?.archivedTopics ?? [];
+  const hasTopics = archivedTopics.length > 0;
+  const activeTopicTitle = directChat?.activeTopicTitle?.trim() || t("当前对话");
+  // GEN-19: topics whose id starts with "web-" are mirrors imported by
+  // "Sinkron riwayat web" from the account's muse.ai web history; the
+  // topics popover marks them with a "· Web" suffix.
+  // GEN-20 (FIX 4): the in-chat banner gen-19 added on imported topics
+  // was removed at Adam's request — imported topics open as plain
+  // chats with no banner.
+  const activeIsWebTopic = Boolean(directChat?.activeTopicId?.startsWith("web-"));
+  const topicsPopoverHtml =
+    directTopicsOpen && (hasTopics || allMessages.length > 0)
+      ? `
+        <div class="direct-topics-popover" role="menu">
+          <div class="direct-topics-head">
+            <span>${tHtml("历史话题 ({0})", archivedTopics.length)}</span>
+            <button id="direct-topics-close-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
+          </div>
+          <div class="direct-topic-item active">
+            <div class="direct-topic-main">
+              <div class="direct-topic-title">${escapeHtml(activeTopicTitle)}</div>
+              <div class="direct-topic-meta">${tHtml("进行中 · {0} 条消息", allMessages.length)}${activeIsWebTopic ? " · Web" : ""}</div>
+            </div>
+            ${allMessages.length > 0 ? `<button class="mini-link-btn danger" data-delete-topic-id="__current__" type="button" title="${tHtml("清空当前对话记录")}">${tHtml("清空")}</button>` : ""}
+          </div>
+          ${archivedTopics
+            .map(
+              (t) => `
+              <div class="direct-topic-item">
+                <button class="direct-topic-pick" data-switch-topic-id="${escapeHtml(t.id)}" type="button">
+                  <div class="direct-topic-title">${escapeHtml(t.title)}</div>
+                  <div class="direct-topic-meta">${tHtml("{0} · {1} 条消息", formatShortTime(t.updatedAtMs), t.messages.length)}${t.id.startsWith("web-") ? " · Web" : ""}</div>
+                </button>
+                <button class="mini-link-btn danger" data-delete-topic-id="${escapeHtml(t.id)}" type="button" title="${tHtml("删除话题")}">×</button>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      `
+      : "";
+
+  const headerHtml =
+    !isMobile && !cfg.isModal
+      ? `
+      <div class="group-chat-header cue-direct-header wx-direct-header" data-wx-drag="1">
+        <div class="cue-direct-identity wx-direct-ident" data-wx-drag="1">
+          ${renderDesktopPaneToggleGroup()}
+          ${cfg.presenceDotHtml ?? ""}
+          <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
+          ${cfg.modeSegHtml ?? cfg.badgeHtml}
+          ${cfg.quotaPillHtml ?? ""}
+        </div>
+        <div class="group-header-actions cue-direct-actions">
+          <button id="direct-search-toggle-btn" class="btn ${directSearchOpen ? "primary" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
+          <button id="direct-export-md-btn" class="btn" type="button" title="${tHtml("导出为 Markdown")}" ${allMessages.length === 0 ? "disabled" : ""}>${ICON_EXPORT}</button>
+          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="btn ${directTopicsOpen ? "primary" : ""}" type="button" title="${tHtml("切换历史话题")}">${ICON_HISTORY}<span>${tHtml("话题({0})", archivedTopics.length)}</span></button>${topicsPopoverHtml}</div>` : ""}
+          <button id="cue-direct-new-topic-btn" class="btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
+          ${cfg.extraHeaderActionsHtml}
+          ${cfg.logoutBtnHtml ?? ""}
+        </div>
+      </div>
+      ${cfg.limitBannerHtml ?? ""}
+      `
+      : `
+      <div class="group-chat-header cue-direct-header wx-mob-chat-header hive-hdr2">
+        <div class="hive-hdr2-main">
+          ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回")}">←</button>` : ""}
+          <div class="hive-hdr2-avatar">${cfg.avatarHtml}${cfg.presenceDotHtml ?? ""}</div>
+          <div class="cue-direct-title-col hive-hdr2-titlecol">
+            <div class="cue-direct-title-row hive-hdr2-namerow">
+              <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
+              ${cfg.modeSegHtml ? "" : cfg.badgeHtml}
+            </div>
+            ${cfg.headerSubHtml ? `<div class="cue-direct-sub hive-hdr2-sub">${cfg.headerSubHtml}</div>` : cfg.quotaPillHtml ? `<div class="cue-direct-sub hive-hdr2-sub">${cfg.quotaPillHtml}</div>` : cfg.subHtml ? `<div class="cue-direct-sub hive-hdr2-sub">${cfg.subHtml}</div>` : ""}
+          </div>
+          <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops hive-hdr2-actions">
+            <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
+            ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn icon-only ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${ICON_HISTORY}${archivedTopics.length > 0 ? `<span class="hive-hdr2-count">${archivedTopics.length}</span>` : ""}</button>${topicsPopoverHtml}</div>` : ""}
+            <button id="cue-direct-new-topic-btn" class="wx-hdr-btn icon-only" type="button" title="${tHtml("新对话")}" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${ICON_EDIT}</button>
+            ${cfg.extraHeaderActionsHtml}
+            ${cfg.isModal && !isMobile ? `<button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button>` : ""}
+          </div>
+        </div>
+        ${
+          cfg.modeSegHtml || cfg.headerChipsHtml || cfg.logoutBtnHtml
+            ? `<div class="hive-hdr2-second">${cfg.modeSegHtml ?? ""}${cfg.headerChipsHtml ?? ""}${cfg.logoutBtnHtml ?? ""}</div>`
+            : ""
+        }
+      </div>
+      ${cfg.limitBannerHtml ?? ""}
+      `;
+
+  // GEN-10.1: on the compact (mobile / modal) header, an open search
+  // field replaces the header row in place instead of stacking another
+  // bar underneath it. The desktop stage keeps the bar below its header.
+  const compactHeader = isMobile || cfg.isModal;
+  const directSearchBarHtml = directSearchOpen
+    ? `<div class="chat-search-bar${compactHeader ? " hive-hdr2-search" : ""}">
+        <input id="direct-search-input" class="chat-search-input" placeholder="${tHtml("搜索当前对话消息内容…")}" value="${escapeHtml(directSearchQuery)}" />
+        ${q ? `<span class="chat-search-count">${tHtml("匹配 {0} / {1}", messages.length, allMessages.length)}</span>` : ""}
+        <button id="direct-search-clear-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
+      </div>`
+    : "";
+  const headerSlotHtml =
+    compactHeader && directSearchOpen ? directSearchBarHtml : headerHtml;
+
+  return `
+    <${wrapTag} class="${wrapClass} hive-chat-tg" style="${hiveIdcStyle({ uuid: cfg.uuid, personaColor: cfg.personaColor })}" data-direct-provider="${escapeHtml(cfg.providerId)}" data-cue-uuid="${escapeHtml(cfg.uuid)}">
+      ${headerSlotHtml}
+      ${!isMobile && cfg.quotaHairlinePct !== null && cfg.quotaHairlinePct !== undefined ? `<div class="hive-quota-hairline st-${cfg.quotaHairlineStatus ?? "healthy"}" role="progressbar" aria-valuenow="${Math.round(cfg.quotaHairlinePct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.max(0, Math.min(100, cfg.quotaHairlinePct))}%"></i></div>` : ""}
+      ${cfg.cueAgentBarHtml ?? ""}
+      ${compactHeader ? "" : directSearchBarHtml}
+      ${cfg.drawerHtml ?? ""}
+      ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${msgsHtml}</div>
+      <div class="group-composer cue-direct-composer">
+        ${attachRowHtml}
+        <input id="direct-file-input" type="file"${fileAcceptAttr} multiple hidden />
+        <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
+        <div class="group-input-row hive-composer-row">
+          <div class="hive-composer-pill">
+            <button id="direct-attach-btn" class="hive-pill-btn" type="button" title="${escapeHtml(attachTitle)}" aria-label="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
+            <button id="direct-template-btn" class="hive-pill-btn" type="button" title="${tHtml("管理 / 插入 Prompt 模板（输入 / 也可呼出）")}">${ICON_TEMPLATE}</button>
+            ${isMobile ? `<button id="direct-voice-btn" class="hive-pill-btn" type="button" title="${tHtml("Input suara")}" aria-label="${tHtml("Input suara")}">${ICON_MIC}</button>` : ""}
+            <textarea
+              id="cue-direct-input"
+              class="group-chat-input"
+              rows="${isMobile ? 1 : 2}"
+              maxlength="20000"
+              placeholder="${escapeHtml(inputPlaceholder)}"
+            >${escapeHtml(draftVal)}</textarea>
+          </div>
+          ${
+            hasBusyMsg
+              ? `<button id="cue-direct-stop-btn" class="hive-send-round is-stop" type="button" title="${tHtml("停止")}" aria-label="${tHtml("停止")}" data-stop-msg-id="${escapeHtml(allMessages.slice().reverse().find((m) => m.status === "sending" || m.status === "streaming" || m.status === "queued")?.id ?? "")}">${ICON_STOP}</button>`
+              : `<button id="cue-direct-send-btn" class="hive-send-round" type="button" title="${tHtml("发送")}" aria-label="${tHtml("发送")}" ${cueDirectSending ? "disabled" : ""}>${ICON_SEND_UP}</button>`
+          }
+        </div>
+      </div>
+    </${wrapTag}>
+  `;
+}
+
+function renderExternalDirectStageCard(
+  state: ManagerSnapshot,
+  ext: ExternalAgentRecord,
+  isModal: boolean
+): string {
+  const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+  const badgeHtml = `<span class="cue-proto-pill ok">${ext.kind === "openai_api" ? t("OpenAI API 直连") : t("本地 CLI 直连")}</span>`;
+  const subLabel =
+    ext.kind === "openai_api"
+      ? `${ext.model} · ${ext.baseUrl}`
+      : `${ext.command} ${ext.args.join(" ")}`.trim();
+  const avatarHtml = renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind);
+  return renderDirectChatShell(state, {
+    providerId: pid,
+    uuid: ext.id,
+    displayName: ext.name,
+    avatarHtml,
+    badgeHtml,
+    subHtml: `<span>${escapeHtml(subLabel)}</span>`,
+    extraHeaderActionsHtml: `<button id="ext-direct-edit-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("配置")}</button>`,
+    emptyTitle: t("{0} 单聊已就绪", ext.name),
+    emptyDesc:
+      ext.kind === "openai_api"
+        ? t("直接与该 OpenAI 兼容接口流式对话，支持多轮上下文、Markdown 渲染与文件附件。")
+        : t("直接调用本地 CLI 成员对话（桌面端支持实时输出与停止中断）。"),
+    isModal,
+    canSwitchWebView: false,
+  });
+}
+
+function renderNativeDirectStageCard(
+  state: ManagerSnapshot,
+  provider: ProviderInfo,
+  acc: AccountRecord,
+  isModal: boolean
+): string {
+  const isCue = acc.providerId === "cue";
+  const isXiaodou = acc.providerId === "xiaodou";
+  const isDot = acc.providerId === "dot";
+  const isPureNative = isCue || isXiaodou || isDot;
+  // GEN-28: relay accounts are NOT pure native — they keep a Web
+  // escape hatch (canSwitchWebView) and route sends via the relay.
+  const relayDirect = usesRelayDirectStage(acc, state);
+  const relayHost = relayDirect ? relayProviderHost(acc, state) : null;
+  const supportsNativeSheet =
+    state.platform === "macos" ||
+    state.platform === "windows" ||
+    state.platform === "ios" ||
+    state.platform === "android";
+  const isAuthed = acc.authState === "authenticated" || relayDirect;
+  const cookieInfo = formatCookieExpiry(acc);
+  const boundPool = acc.proxyPoolId
+    ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
+    : undefined;
+  const effectiveProxy = boundPool
+    ? t("代理池：{0}", boundPool.name)
+    : acc.proxyUrl ?? "";
+  const stageAvatarUrl = resolveAccountAvatarUrl(acc);
+  const avatarHtml = stageAvatarUrl
+    ? `<img src="${escapeHtml(stageAvatarUrl)}" alt="" class="cue-stage-avatar-img" />`
+    : // GEN-21: no provider photo -> the account's plush blob
+      // inside the stage tile (Foto Akun paint pass still covers
+      // .stage-logo-tile children when an entry exists).
+      // GEN-24: bee form (sleepy until signed in).
+      `<div class="stage-logo-tile hive-blob-avatar">${hiveBeeSvg(acc.uuid, hiveAccountColor(acc), isAuthed ? "neutral" : "sleepy", { antennae: false })}</div>`;
+
+  const authBadge = isAuthed
+    ? `<span class="cue-proto-pill ok">${relayDirect ? t("Direct (Relay)") : isPureNative ? t("协议通道已连接") : t("轻量协议模式")}</span>`
+    : `<span class="cue-proto-pill warn">${isXiaodou ? (xiaodouLoginTab === "qr" ? t("待扫码登录") : xiaodouLoginTab === "cookie" ? t("待导入 Cookie") : t("待验证登录")) : t("待授权登录")}</span>`;
+
+  const pasteSection =
+    isCue && (!isAuthed || cueShowTokenPaste)
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("粘贴 Cue Token / 回调 URL / Cookie")}</span>
+            ${isAuthed ? `<button id="cue-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>` : ""}
+          </div>
+          <textarea id="cue-token-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("粘贴 cue://...token=...、cue_session_id 或 Cookie JSON")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(cueTokenDraft)}</textarea>
+          <div class="cue-token-actions">
+            <button id="cue-import-token-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并写入")}</button>
+          </div>
+        </div>
+      `
+      : "";
+
+  const dotPasteSection =
+    isDot && dotShowManualPaste
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("粘贴回调 URL / OpenAI Token")}</span>
+            <button id="dot-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+          </div>
+          <textarea id="dot-callback-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("粘贴 http://localhost:1455/auth/callback?code=... 或 Access Token")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(dotCallbackDraft)}</textarea>
+          <div class="cue-token-actions">
+            <button id="dot-complete-callback-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并写入")}</button>
+          </div>
+        </div>
+      `
+      : "";
+
+  if (isAuthed) {
+    const headerAvatarUrl = resolveAccountAvatarUrl(acc);
+    const headerAvatar = headerAvatarUrl
+      ? `<img src="${escapeHtml(headerAvatarUrl)}" alt="" class="cue-direct-avatar" />`
+      : // GEN-26 (audit S1): ONE avatar system — the chat header
+        // shows the same hexagon (photo > bee face) as the lists,
+        // not the round blob. Foto Akun's paint pass targets the
+        // hex face the same way.
+        renderHexAvatarHtml({
+          pct: hiveRemainingPct(acc, resolveAccountPresence(state, acc), resolveQuotaState(acc)),
+          status: hiveQuotaStatus(acc, resolveAccountPresence(state, acc), resolveQuotaState(acc)),
+          providerId: acc.providerId,
+          initial: computeAvatarText(acc),
+          size: "md",
+          blobSeed: acc.uuid,
+          blobColor: hiveAccountColor(acc),
+          face: isAuthed ? "neutral" : "sleepy",
+        });
+    const cueQuotaLabel = acc.quotaDetail
+      ? [
+          tBackend(acc.quotaDetail.planLabel),
+          tBackend(acc.quotaDetail.planSubtext || acc.quotaDetail.planValue),
+          acc.quotaDetail.extraValue ? t("额外 {0}", tBackend(acc.quotaDetail.extraValue)) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : acc.quotaText && acc.quotaText !== "协议已连接"
+        ? tBackend(acc.quotaText)
+        : "";
+    const cueQuotaTitle = acc.quotaDetail?.extraSubtext
+      ? tBackend(acc.quotaDetail.extraSubtext)
+      : cueQuotaLabel;
+    const subHtml = [
+      cookieInfo
+        ? `<span class="cue-sub-pill ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.detailText)}">${escapeHtml(cookieInfo.shortText)}</span>`
+        : "",
+      cueQuotaLabel
+        ? `<span class="cue-sub-pill" title="${escapeHtml(cueQuotaTitle)}">${escapeHtml(cueQuotaLabel)}</span>`
+        : "",
+      effectiveProxy ? `<span>${tHtml("代理：{0}", escapeHtml(effectiveProxy))}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+    const isDesktopBar = !isMobilePlatform(state.platform) && !isModal;
+    const desktopDesktopExtraActions = `
+      <button id="cue-refresh-status-btn" class="btn" type="button" title="${cueStageBusy ? t("校验中...") : t("刷新额度与连接状态")}" ${cueStageBusy ? "disabled" : ""}>${ICON_REFRESH}</button>
+    `;
+    const extraActions = isDesktopBar
+      ? desktopDesktopExtraActions
+      : `
+      <button id="cue-refresh-status-btn" class="wx-hdr-btn icon-only" type="button" title="${cueStageBusy ? t("校验中...") : t("刷新额度与连接状态")}" ${cueStageBusy ? "disabled" : ""}>${ICON_REFRESH}</button>
+    `;
+    // GEN-10.1: Cue's secondary actions （重授 / Token) move out of the
+    // header's icon row into the compact second-row chips.
+    const headerChipsHtml =
+      !isDesktopBar && isCue
+        ? `<button id="cue-browser-login-btn" class="hive-hdr2-chip" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重授")}</button><button id="cue-toggle-paste-btn" class="hive-hdr2-chip" type="button">Token</button>`
+        : "";
+    const presence = resolveAccountPresence(state, acc);
+    const hairlinePct = hiveRemainingPct(acc, presence, resolveQuotaState(acc));
+    const hairlineStatus = hiveQuotaStatus(acc, presence, resolveQuotaState(acc));
+    const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
+    // GEN-10.1: the gen-6 beginner note ("Direct · 更快") no longer sits
+    // in the header — the segmented pill stands on its own.
+    const modeSegHtml = relayDirect
+      ? `
+        <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
+          <span class="wx-mode-opt active">${tHtml("Direct (Relay)")}</span>
+          <span class="hive-relay-badge">${tHtml("Eksperimen")}</span>
+          <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("切换为网页隔离模式")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("网页")}</button>
+        </div>
+      `
+      : isPureNative
+        ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : isDot ? "Dot" : t("小豆"))}">${tHtml("⚡ 原生协议")}</span>`
+        : `
+        <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
+          <span class="wx-mode-opt active">${tHtml("⚡ 协议")}</span>
+          <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("切换为网页隔离模式")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("网页")}</button>
+        </div>
+      `;
+    const quotaPillHtml =
+      presence.state === "limited"
+        ? `<span class="wx-stage-quota-pill critical">${tHtml("已限额{0}", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</span>`
+        : cueQuotaLabel
+          ? `<span class="wx-stage-quota-pill ${presence.state === "low" ? "low" : ""}" title="${escapeHtml(cueQuotaTitle)}">${escapeHtml(cueQuotaLabel)}</span>`
+          : "";
+    // GEN-10.1: one merged subtitle line for the compact header —
+    // plan label + remaining quota ("Paket gratis · Sisa kuota 97%"),
+    // replacing the long plan pill (whose planSubtext truncated
+    // mid-word) and the separate cookie/proxy pills in the header.
+    // The full quota text stays available in the title attribute.
+    const headerPlanLabel = acc.quotaDetail ? tBackend(acc.quotaDetail.planLabel) : "";
+    // GEN-23 (audit S9): the compact header subtitle was truncated at
+    // 360px ("Paket gratis · Sisa kuota…"). It now carries a short
+    // plan word + the bare remaining % ("Gratis · 97%") — the full
+    // plan/quota text stays in the title attribute (cueQuotaTitle).
+    const headerPlanShort = (() => {
+      const p = headerPlanLabel;
+      if (!p) return "";
+      if (/免费|gratis|free|complimentary/i.test(p)) return t("免费");
+      if (/专业|pro/i.test(p)) return "Pro";
+      if (/max/i.test(p)) return "Max";
+      if (/plus/i.test(p)) return "Plus";
+      return p.split(/\s+/)[0] ?? "";
+    })();
+    const headerSubText =
+      presence.state === "limited"
+        ? [headerPlanLabel, t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "")]
+            .filter(Boolean)
+            .join(" · ")
+        : [
+            headerPlanShort,
+            hairlinePct !== null ? `${Math.round(hairlinePct)}%` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+    const headerSubHtml = headerSubText
+      ? `<span class="hive-hdr2-subtxt${presence.state === "limited" ? " critical" : ""}" title="${escapeHtml(cueQuotaTitle)}">${escapeHtml(headerSubText)}</span>`
+      : "";
+    const limitBannerHtml =
+      presence.state === "limited"
+        ? `
+          <div class="wx-limit-banner">
+            <span>${tHtml("当前账号额度已耗尽{0}，建议切换同平台有余量账号。", presence.resetText ? `（${escapeHtml(presence.resetText)}）` : "")}</span>
+            <button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(acc.providerId)}" type="button">${tHtml("一键智能切号")}</button>
+          </div>
+        `
+        : "";
+
+    const cueAgents = isCue ? (acc.cueAgents ?? []) : [];
+    const activeCueUid =
+      acc.activeCueAgentUid && cueAgents.some((p) => p.agentUid === acc.activeCueAgentUid)
+        ? acc.activeCueAgentUid
+        : cueAgents[0]?.agentUid ?? "";
+    const cueAgentBarHtml = isCue
+      ? `
+        <div class="cue-agent-bar">
+          <div class="cue-agent-pills">
+            <span class="cue-agent-bar-label">${tHtml("角色")}</span>
+            ${
+              cueAgents.length === 0
+                ? `<span class="cue-agent-empty">${tHtml("未拉取 Agent，点右侧同步或直接发送自动创建")}</span>`
+                : cueAgents
+                    .map((ag) => {
+                      const active = ag.agentUid === activeCueUid;
+                      const kindTag = ag.isCustom ? t("自定义") : ag.isManus ? "Manus" : "Agent";
+                      return `
+                        <div class="cue-agent-pill-wrap ${active ? "active" : ""}">
+                          <button class="cue-agent-pill-btn ${active ? "active" : ""}" data-select-cue-agent="${escapeHtml(ag.agentUid)}" type="button" title="${escapeHtml(ag.rolePrompt || ag.description || ag.name)}" ${cueStageBusy ? "disabled" : ""}>
+                            <span class="cue-agent-tag">${escapeHtml(kindTag)}</span>
+                            <span>${escapeHtml(ag.name)}</span>
+                          </button>
+                          ${
+                            ag.isCustom
+                              ? `<button class="cue-agent-del-btn" data-delete-cue-role="${escapeHtml(ag.agentUid)}" type="button" title="${tHtml("删除自定义角色")}" ${cueStageBusy ? "disabled" : ""}>×</button>`
+                              : ""
+                          }
+                        </div>
+                      `;
+                    })
+                    .join("")
+            }
+          </div>
+          <div class="cue-agent-bar-ops">
+            <button id="cue-sync-agents-btn" class="mini-link-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("同步 Agent")}</button>
+            <button id="cue-toggle-role-form-btn" class="mini-link-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueRoleComposerOpen ? t("收起") : t("+ 角色")}</button>
+          </div>
+        </div>
+        ${
+          cueRoleComposerOpen
+            ? `
+              <div class="cue-role-composer">
+                <div class="cue-role-composer-row">
+                  <input id="cue-role-name-input" class="modal-input" maxlength="48" placeholder="${tHtml("角色名称（如：产品经理 / 审计员）")}" value="${escapeHtml(cueRoleNameDraft)}" ${cueStageBusy ? "disabled" : ""} />
+                  ${
+                    cueAgents.filter((a) => !a.isCustom).length > 0
+                      ? `
+                        <select id="cue-role-session-select" class="modal-input modal-select" ${cueStageBusy ? "disabled" : ""}>
+                          <option value="">${tHtml("复用当前 Agent 会话")}</option>
+                          ${cueAgents
+                            .filter((a) => !a.isCustom)
+                            .map(
+                              (a) =>
+                                `<option value="${escapeHtml(a.sessionUid)}" ${cueRoleSessionDraft === a.sessionUid ? "selected" : ""}>${tHtml("绑定 Agent：{0}", escapeHtml(a.name))}</option>`
+                            )
+                            .join("")}
+                        </select>
+                      `
+                      : ""
+                  }
+                </div>
+                <textarea id="cue-role-prompt-input" class="modal-textarea" rows="2" maxlength="2000" placeholder="${tHtml("角色设定指令（选填，例如：请始终站在严谨代码审计角度指出边界隐患与性能瓶颈）")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(cueRolePromptDraft)}</textarea>
+                <div class="cue-role-composer-actions">
+                  <button id="cue-role-cancel-btn" class="mini-btn" type="button">${tHtml("取消")}</button>
+                  <button id="cue-role-save-btn" class="btn mini-test-btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("创建并切换")}</button>
+                </div>
+              </div>
+            `
+            : ""
+        }
+      `
+      : "";
+
+    return renderDirectChatShell(state, {
+      providerId: acc.providerId,
+      uuid: acc.uuid,
+      personaColor: acc.personaColor,
+      displayName: localizeAccountAlias(acc.alias),
+      avatarHtml: headerAvatar,
+      badgeHtml: authBadge,
+      subHtml,
+      presenceDotHtml,
+      modeSegHtml,
+      quotaPillHtml,
+      headerSubHtml,
+      headerChipsHtml,
+      limitBannerHtml,
+      quotaHairlinePct: hairlinePct,
+      quotaHairlineStatus: hairlineStatus,
+      cueAgentBarHtml,
+      extraHeaderActionsHtml: extraActions,
+      drawerHtml:
+        isCue && cueShowTokenPaste
+          ? `<div class="cue-direct-drawer">${pasteSection}</div>`
+          : isDot && dotShowManualPaste
+            ? `<div class="cue-direct-drawer">${dotPasteSection}</div>`
+            : "",
+      emptyTitle: relayDirect
+        ? t("Direct (Relay) untuk Gemini")
+        : isPureNative
+          ? t("{0} 原生单聊已就绪", localizeProviderShortName(provider))
+          : t("{0} 原生轻量单聊已就绪", localizeProviderShortName(provider)),
+      emptyDesc: relayDirect
+        ? t("Pesanmu diketikkan Hive ke halaman web Gemini di latar belakang, lalu jawabannya dipanen ke sini.")
+        : isCue
+        ? t("直接发送消息即可与当前账号一对一对话，支持流式协议回复；也可切到左侧「群聊」多模型协同。")
+        : isXiaodou
+          ? t("已直连小豆 App 原生协议，支持实时流式单聊与多 Agent 群聊协作；无需打开任何网页。")
+          : isDot
+            ? t("已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。")
+            : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
+      isModal,
+      canSwitchWebView: relayDirect ? true : !isPureNative,
+      relayDirect,
+      relayHost,
+      logoutBtnHtml: isDesktopBar
+        ? ""
+        : isCue
+          ? `<button id="cue-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+          : isXiaodou
+            ? `<button id="xiaodou-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+            : isDot
+              ? `<button id="dot-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+              : "",
+    });
+  }
+
+  if (isDot) {
+    const isWaiting = state.dotBrowserWaitingUuid === acc.uuid;
+    return `
+      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-dot-uuid="${escapeHtml(acc.uuid)}">
+        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("ChatGPT · Dot 协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+        ${
+          isWaiting
+            ? `<div class="stage-logo-orbit"><span class="stage-orbit-ring"></span>${avatarHtml}</div>`
+            : avatarHtml
+        }
+        <div class="cue-stage-heading">
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          ${authBadge}
+        </div>
+        <div class="placeholder-desc">
+          ${
+            isWaiting
+              ? t("请在打开的系统浏览器中完成 OpenAI / ChatGPT 登录授权；完成后将自动回调 localhost:1455 并接入 Dot 原生协议。")
+              : t("OpenAI 已禁止内嵌 WebView 登录；点击下方按钮将在系统浏览器完成官方 OAuth 授权并自动回传凭据（支持多号无痕登录与代理线路）。")
+          }
+        </div>
+        ${isWaiting ? `<div class="progress-track"><div class="progress-bar"></div></div>` : ""}
+        <div class="cue-meta-rows">
+          ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
+        </div>
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        <div class="cue-stage-actions">
+          ${
+            isWaiting
+              ? `<button id="dot-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新打开浏览器")}</button>
+                 ${state.dotOauthAuthorizeUrl ? `<button id="dot-copy-oauth-url-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("复制授权链接（无痕多号）")}</button>` : ""}
+                 <button id="dot-cancel-waiting-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("取消等待")}</button>`
+              : `<button id="dot-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("正在发起授权...") : t("打开系统浏览器授权登录")}</button>
+                 <button id="dot-toggle-paste-btn" class="btn" type="button">${tHtml("手动粘贴回调 / Token")}</button>`
+          }
+        </div>
+        ${isWaiting && !dotShowManualPaste ? `<div class="cue-stage-actions"><button id="dot-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("浏览器未自动跳回？手动粘贴回调链接 / Token")}</button></div>` : ""}
+        ${dotPasteSection}
+        <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+      </div>
+    `;
+  }
+
+  if (isXiaodou) {
+    const qr = xiaodouQrState?.uuid === acc.uuid ? xiaodouQrState : null;
+    const qrStatus = qr?.status ?? "loading";
+    const qrFailed = qrStatus === "expired" || qrStatus === "refused" || qrStatus === "error";
+    const qrStatusLabel =
+      qrStatus === "scanned"
+        ? t("已扫码，请在手机端确认登录")
+        : qrStatus === "confirmed"
+          ? t("正在同步小豆账号信息…")
+          : qr?.message
+            ? tBackend(qr.message)
+            : qrStatus === "loading"
+              ? t("正在获取小豆登录二维码…")
+              : t("请使用手机抖音 / 豆包 / 小豆 App 扫码");
+    const smsTabHtml = `
+      <div class="xiaodou-sms-form">
+        <div class="cue-stage-desc" style="margin:0;">${tHtml("点击下方按钮打开小豆官方安全认证窗口，使用手机号 + 验证码登录；成功后自动关闭窗口并切入纯原生小豆对话。")}</div>
+        ${xiaodouSmsHint ? `<div id="xiaodou-sms-hint" class="xiaodou-sms-hint">${escapeHtml(tBackend(xiaodouSmsHint))}</div>` : ""}
+        <div class="cue-stage-actions">
+          <button id="xiaodou-sso-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("手机号 + 验证码登录")}</button>
+          <button id="xiaodou-check-login-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("已完成登录，立即同步")}</button>
+        </div>
+      </div>
+    `;
+    const qrTabHtml = `
+      <div class="xiaodou-qr-wrap">
+        <div class="xiaodou-qr-box">
+          ${
+            qr?.qrDataUrl
+              ? `<img src="${escapeHtml(qr.qrDataUrl)}" alt="${tHtml("小豆登录二维码")}" class="xiaodou-qr-img" draggable="false" />`
+              : `<div class="xiaodou-qr-loading"><span class="avatar-spinner"></span><span>${tHtml("加载中…")}</span></div>`
+          }
+          ${
+            qrStatus === "scanned"
+              ? `<div class="xiaodou-qr-mask"><span>${tHtml("✓ 已扫码")}</span><span>${tHtml("请在手机确认")}</span></div>`
+              : qrFailed
+                ? `<div class="xiaodou-qr-mask"><span>${qrStatus === "expired" ? t("二维码已过期") : qrStatus === "refused" ? t("已取消登录") : t("获取失败")}</span></div>`
+                : ""
+          }
+        </div>
+        <div class="xiaodou-qr-status ${qrFailed ? "err" : ""}">${escapeHtml(qrStatusLabel)}</div>
+      </div>
+      <div class="cue-stage-actions">
+        <button id="xiaodou-qr-refresh-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("刷新二维码")}</button>
+      </div>
+    `;
+    const cookieTabHtml = `
+      <div class="cue-token-box">
+        <div class="cue-token-head">
+          <span>${tHtml("导入 Cookie（支持 Netscape / JSON / Cookie Header）")}</span>
+        </div>
+        <textarea id="xiaodou-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴包含 sessionid / sid_tt 的 Cookie...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(xiaodouCookieDraft)}</textarea>
+        <div class="cue-stage-actions">
+          <button id="xiaodou-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并登录")}</button>
+        </div>
+      </div>
+    `;
+    const tabBodyHtml =
+      xiaodouLoginTab === "qr"
+        ? qrTabHtml
+        : xiaodouLoginTab === "cookie"
+          ? cookieTabHtml
+          : smsTabHtml;
+    return `
+      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-xiaodou-uuid="${escapeHtml(acc.uuid)}">
+        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("小豆协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+        ${avatarHtml}
+        <div class="cue-stage-heading">
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          ${authBadge}
+        </div>
+        <div class="placeholder-desc">
+          ${tHtml("小豆为纯原生协议通道（无需打开豆包网页端）。请选择手机号验证码、手机扫码或导入 Cookie 完成登录。")}
+        </div>
+        <div class="xiaodou-login-tabs" role="tablist" aria-label="${tHtml("小豆登录方式")}">
+          <button class="xiaodou-login-tab ${xiaodouLoginTab === "sms" ? "active" : ""}" data-xiaodou-tab="sms" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("手机验证码")}</button>
+          <button class="xiaodou-login-tab ${xiaodouLoginTab === "qr" ? "active" : ""}" data-xiaodou-tab="qr" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("扫码登录")}</button>
+          <button class="xiaodou-login-tab ${xiaodouLoginTab === "cookie" ? "active" : ""}" data-xiaodou-tab="cookie" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("Cookie 导入")}</button>
+        </div>
+        ${tabBodyHtml}
+        <div class="cue-meta-rows">
+          ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
+        </div>
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+      </div>
+    `;
+  }
+
+  const primaryActions = supportsNativeSheet
+    ? `
+        <div class="cue-stage-actions">
+          <button id="cue-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("正在等待默认浏览器授权...") : t("打开默认浏览器登录")}</button>
+          <button id="cue-open-ext-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("手动打开登录页")}</button>
+        </div>
+      `
+    : `
+        <div class="cue-stage-actions">
+          <button id="cue-open-ext-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("打开系统浏览器登录")}</button>
+        </div>
+      `;
+
+  return `
+    <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-cue-uuid="${escapeHtml(acc.uuid)}">
+      ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Cue 协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+      ${avatarHtml}
+      <div class="cue-stage-heading">
+        <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+        ${authBadge}
+      </div>
+      <div class="placeholder-desc">
+        ${
+          supportsNativeSheet
+            ? state.platform === "ios"
+              ? t("Cue 无网页端应用；点击下方按钮将拉起系统授权弹窗，完成后自动回传凭据。")
+              : t("Cue 无网页端应用；点击下方按钮将在系统默认浏览器新建标签页授权（可复用 Chrome 已登录的 Google 账号），完成后自动回传凭据。")
+            : t("Cue 无网页端应用；请先点击打开系统浏览器完成登录，再粘贴 cue_session_id 或回调链接接入协议通道。")
+        }
+      </div>
+      <div class="cue-meta-rows">
+        ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
+        ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
+      </div>
+      ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      ${primaryActions}
+      ${pasteSection}
+      <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+    </div>
+  `;
+}
+
+function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): string {
+  const switchingKey = effectiveSwitchingKey(state);
+  const switchingAcc = switchingKey
+    ? state.accounts.find(
+        (a) => a.providerId === switchingKey.providerId && a.uuid === switchingKey.uuid
+      )
+    : undefined;
+
+  if (switchingKey) {
+    const targetName = switchingAcc
+      ? localizeAccountAlias(switchingAcc.alias)
+      : localizeProviderShortName(provider);
+    return `
+      <main class="right-placeholder">
+        <div class="stage-card">
+          <div class="stage-logo-orbit">
+            <span class="stage-orbit-ring"></span>
+            <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
+          </div>
+          <div class="placeholder-title">${tHtml("正在加载「{0}」", escapeHtml(targetName))}</div>
+          <div class="placeholder-desc">${tHtml("首次打开正在渲染 {0} 页面，加载完成后再次切换将瞬间直达…", escapeHtml(localizeProviderShortName(provider)))}</div>
+          <div class="progress-track"><div class="progress-bar"></div></div>
+        </div>
+      </main>
+    `;
+  }
+
+  if (state.activeAccount?.providerId === "api" || state.activeAccount?.providerId === "cli") {
+    const activeExt = (state.externalAgents ?? []).find(
+      (e) => e.id === state.activeAccount?.uuid
+    );
+    if (activeExt) {
+      return renderExternalDirectStageCard(state, activeExt, false);
+    }
+  }
+
+  if (provider.id === "cue" && state.activeAccount?.providerId === "cue") {
+    const activeCue = state.accounts.find(
+      (a) => a.providerId === "cue" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeCue) {
+      if (activeCue.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activeCue, false);
+      }
+      if (state.cueBrowserWaitingUuid === activeCue.uuid) {
+        return `
+          <main class="right-placeholder">
+            <div class="stage-card cue-stage-card" data-cue-uuid="${escapeHtml(activeCue.uuid)}">
+              <div class="stage-logo-orbit">
+                <span class="stage-orbit-ring"></span>
+                <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
+              </div>
+              <div class="placeholder-title">${tHtml("正在等待系统浏览器完成 Google 授权…")}</div>
+              <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「叠号」，授权完成后将自动接入原生协议单聊。")}</div>
+              <div class="progress-track"><div class="progress-bar"></div></div>
+              ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+              <div class="cue-stage-actions">
+                <button id="cue-cancel-waiting-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("返回登录页")}</button>
+                <button id="cue-browser-login-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新打开默认浏览器")}</button>
+                <button id="cue-toggle-paste-btn" class="btn" type="button">${tHtml("粘贴 Token")}</button>
+              </div>
+              ${
+                cueShowTokenPaste
+                  ? `
+                    <div class="cue-token-box">
+                      <div class="cue-token-head">
+                        <span>${tHtml("粘贴 Cue Token / 回调 URL / Cookie")}</span>
+                        <button id="cue-toggle-paste-btn-close" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+                      </div>
+                      <textarea id="cue-token-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("粘贴 cue://...token=...、cue_session_id 或 Cookie JSON")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(cueTokenDraft)}</textarea>
+                      <div class="cue-token-actions">
+                        <button id="cue-import-token-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并写入")}</button>
+                      </div>
+                    </div>
+                  `
+                  : ""
+              }
+              <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(activeCue.providerId)}" data-remove-uuid="${escapeHtml(activeCue.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+            </div>
+          </main>
+        `;
+      }
+    }
+  }
+
+  if (state.selectedProviderId === "hark") {
+    const activeHark = state.accounts.find(
+      (a) => a.providerId === "hark" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeHark && state.harkBrowserWaitingUuid === activeHark.uuid) {
+      return `
+        <main class="right-placeholder">
+          <div class="stage-card cue-stage-card" data-hark-uuid="${escapeHtml(activeHark.uuid)}">
+            <div class="cue-stage-spinner">
+              <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
+            </div>
+            <div class="placeholder-title">${tHtml("正在等待系统浏览器完成授权…")}</div>
+            <div class="placeholder-desc">${tHtml("请在默认浏览器中选择登录账号，授权完成后将自动同步会话并返回「叠号」。")}</div>
+            <div class="progress-track"><div class="progress-bar"></div></div>
+            ${harkStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(harkStageError))}</div>` : ""}
+            <div class="cue-stage-actions">
+              <button id="hark-cancel-waiting-btn" class="btn primary" type="button" ${harkStageBusy ? "disabled" : ""}>${tHtml("返回登录页")}</button>
+              <button id="hark-reopen-browser-btn" class="btn" type="button" ${harkStageBusy ? "disabled" : ""}>${tHtml("重新打开默认浏览器")}</button>
+            </div>
+            <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(activeHark.providerId)}" data-remove-uuid="${escapeHtml(activeHark.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+          </div>
+        </main>
+      `;
+    }
+  }
+
+  if (provider.id === "xiaodou" && state.activeAccount?.providerId === "xiaodou") {
+    const activeXd = state.accounts.find(
+      (a) => a.providerId === "xiaodou" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeXd) {
+      if (activeXd.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activeXd, false);
+      }
+      return `
+        <main class="right-placeholder">
+          ${renderNativeDirectStageCard(state, provider, activeXd, false)}
+        </main>
+      `;
+    }
+  }
+
+  if (provider.id === "dot" && state.activeAccount?.providerId === "dot") {
+    const activeDot = state.accounts.find(
+      (a) => a.providerId === "dot" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeDot) {
+      if (activeDot.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activeDot, false);
+      }
+      return `
+        <main class="right-placeholder">
+          ${renderNativeDirectStageCard(state, provider, activeDot, false)}
+        </main>
+      `;
+    }
+  }
+
+  if (
+    (provider.id === "hark" || provider.id === "muse") &&
+    state.activeAccount?.providerId === provider.id
+  ) {
+    const activeAcc = state.accounts.find(
+      (a) => a.providerId === provider.id && a.uuid === state.activeAccount?.uuid
+    );
+    if (usesNativeDirectStage(activeAcc)) {
+      return renderNativeDirectStageCard(state, provider, activeAcc!, false);
+    }
+  }
+
+  // GEN-28: a relay-enabled Gemini custom account opens its Direct
+  // stage instead of the embedded web page.
+  if (state.activeAccount?.providerId === provider.id) {
+    const activeRelayAcc = state.accounts.find(
+      (a) => a.providerId === provider.id && a.uuid === state.activeAccount?.uuid
+    );
+    if (usesRelayDirectStage(activeRelayAcc, state)) {
+      return renderNativeDirectStageCard(state, provider, activeRelayAcc!, false);
+    }
+  }
+
+  if (!provider.enabled) {
+    return `
+      <main class="right-placeholder">
+        <div class="stage-card">
+          <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
+          <div class="placeholder-title">${tHtml("{0} · 待接入", escapeHtml(localizeProviderName(provider)))}</div>
+          <div class="placeholder-desc">${tHtml("首版暂未启用应用内嵌会话。访问官网不会覆盖上次已打开的账号记录。")}</div>
+          <button id="stage-open-site-btn" class="btn primary" type="button">${tHtml("打开 {0} 官网", escapeHtml(localizeProviderShortName(provider)))}</button>
+        </div>
+      </main>
+    `;
+  }
+
+  return `
+    <main class="right-placeholder">
+      <div class="stage-card">
+        <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
+        <div class="placeholder-title">${escapeHtml(localizeProviderName(provider))}</div>
+        <div class="placeholder-desc">${tHtml("从左侧选择一个账号进入对话，或新建账号开启独立隔离登录。")}</div>
+        <button id="stage-add-btn" class="btn primary" type="button">${tHtml("+ 新增 {0} 账号", escapeHtml(localizeProviderShortName(provider)))}</button>
+      </div>
+    </main>
+  `;
+}
+
+async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
+  await setModal({
+    kind: "group",
+    nameDraft: t("群聊 {0}", state.groupChats.length + 1),
+    selectedMembers: [],
+  });
+}
+
+async function openEditGroupModal(group: GroupChatRecord): Promise<void> {
+  await setModal({
+    kind: "group",
+    group,
+    nameDraft: group.name,
+    selectedMembers: group.members.map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
+  });
+}
+
+async function openGroupKnowledgeModal(
+  group: GroupChatRecord,
+  tab: "context" | "skills" | "roles" | "adapters" = "context"
+): Promise<void> {
+  await setModal({
+    kind: "group-knowledge",
+    group,
+    tab,
+    contextDraft: group.sharedContext ?? "",
+    skillsDraft: (group.sharedSkills ?? []).map((s) => ({ ...s })),
+    rolesDraft: (group.memberRoles ?? []).map((r) => ({
+      member: { ...r.member },
+      role: r.role,
+      cueAgentUid: r.cueAgentUid ?? null,
+    })),
+    skillNameDraft: "",
+    skillDescDraft: "",
+    skillContentDraft: "",
+    editingSkillId: null,
+    adaptersSnap: null,
+    adaptersJsonDraft: "",
+    adaptersLoaded: false,
+  });
+}
+
+async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise<void> {
+  await setModal({
+    kind: "external-agents",
+    editingId: editAgent?.id ?? null,
+    formKind: editAgent?.kind ?? "openai_api",
+    nameDraft: editAgent?.name ?? "",
+    baseUrlDraft: editAgent?.baseUrl ?? "",
+    apiKeyDraft: editAgent?.apiKey ?? "",
+    modelDraft: editAgent?.model ?? "",
+    commandDraft: editAgent?.command ?? "",
+    argsDraft: editAgent ? editAgent.args.join(" ") : "",
+    workdirDraft: editAgent?.workdir ?? "",
+  });
+}
+
+function isAsciiWordChar(ch: string | undefined): boolean {
+  return Boolean(ch && /^[A-Za-z0-9_]$/.test(ch));
+}
+
+const ALL_MENTION_KEYWORDS = ["全体成员", "所有人", "全体", "all"];
+
+function memberProviderTag(providerId: string): string {
+  if (providerId === "muse") return "Muse";
+  if (providerId === "hark") return "Hark";
+  if (providerId === "cue") return "Cue";
+  if (providerId === "xiaodou") return t("小豆");
+  if (providerId === "dot") return "Dot";
+  if (providerId === "api") return "API";
+  if (providerId === "cli") return "CLI";
+  return providerId;
+}
+
+function scanTextMentions<T extends { alias: string; providerShort?: string; key?: AccountKey }>(
+  text: string,
+  members: T[]
+): Array<{ start: number; end: number; isAll: boolean; member?: T }> {
+  const tokenEntries: Array<{ token: string; member: T }> = [];
+  for (const m of members) {
+    const trimmed = m.alias.trim();
+    if (!trimmed) continue;
+    const tag = m.providerShort ?? (m.key ? memberProviderTag(m.key.providerId) : "");
+    if (tag) {
+      tokenEntries.push({ token: `${trimmed}(${tag})`, member: m });
+      tokenEntries.push({ token: `${tag}:${trimmed}`, member: m });
+    }
+    tokenEntries.push({ token: trimmed, member: m });
+  }
+  tokenEntries.sort((a, b) => b.token.length - a.token.length);
+  const hits: Array<{ start: number; end: number; isAll: boolean; member?: T }> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "@" || (i > 0 && isAsciiWordChar(text[i - 1]))) {
+      i += 1;
+      continue;
+    }
+    const rest = text.slice(i + 1);
+    const restLower = rest.toLowerCase();
+    let matched = false;
+    for (const kw of ALL_MENTION_KEYWORDS) {
+      if (restLower.startsWith(kw)) {
+        const after = rest[kw.length];
+        if (!isAsciiWordChar(after)) {
+          hits.push({ start: i, end: i + 1 + kw.length, isAll: true });
+          i += 1 + kw.length;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched) continue;
+    for (const item of tokenEntries) {
+      const alias = item.token;
+      if (restLower.startsWith(alias.toLowerCase())) {
+        const after = rest[alias.length];
+        const lastAliasChar = alias[alias.length - 1];
+        if (!(isAsciiWordChar(lastAliasChar) && isAsciiWordChar(after))) {
+          hits.push({ start: i, end: i + 1 + alias.length, isAll: false, member: item.member });
+          i += 1 + alias.length;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) {
+      i += 1;
+    }
+  }
+  return hits;
+}
+
+function extractComposerAtMentions(
+  text: string,
+  members: Array<{ key: AccountKey; alias: string; providerShort?: string }>
+): { hasMention: boolean; isAll: boolean; targets: AccountKey[]; labels: string[] } {
+  const hits = scanTextMentions(text, members);
+  if (hits.length === 0) {
+    return { hasMention: false, isAll: false, targets: [], labels: [] };
+  }
+  if (hits.some((h) => h.isAll)) {
+    return { hasMention: true, isAll: true, targets: [], labels: [t("全体成员")] };
+  }
+  const aliasCounts = new Map<string, number>();
+  for (const m of members) {
+    const k = m.alias.trim().toLowerCase();
+    aliasCounts.set(k, (aliasCounts.get(k) ?? 0) + 1);
+  }
+  const targets: AccountKey[] = [];
+  const labels: string[] = [];
+  for (const h of hits) {
+    if (h.member && !targets.some((t) => sameAccountKey(t, h.member!.key))) {
+      targets.push(h.member.key);
+      const dup = (aliasCounts.get(h.member.alias.trim().toLowerCase()) ?? 0) > 1;
+      const tag = h.member.providerShort ?? memberProviderTag(h.member.key.providerId);
+      labels.push(dup ? `${h.member.alias}(${tag})` : h.member.alias);
+    }
+  }
+  return { hasMention: targets.length > 0, isAll: false, targets, labels };
+}
+
+function renderPlainTextWithMentions(content: string, memberAliases: string[]): string {
+  const hits = scanTextMentions(
+    content,
+    memberAliases.map((alias) => ({ alias }))
+  );
+  if (hits.length === 0) {
+    return escapeHtml(content);
+  }
+  let out = "";
+  let cursor = 0;
+  for (const hit of hits) {
+    if (hit.start > cursor) {
+      out += escapeHtml(content.slice(cursor, hit.start));
+    }
+    out += `<span class="group-mention-tag">${escapeHtml(content.slice(hit.start, hit.end))}</span>`;
+    cursor = hit.end;
+  }
+  if (cursor < content.length) {
+    out += escapeHtml(content.slice(cursor));
+  }
+  return out;
+}
+
+type InlineSegment =
+  | { kind: "text"; text: string }
+  | { kind: "link"; label: string; url: string };
+
+// GEN-13: markdown-link segmentation by scanning, not by regex. The old
+// regex capped the URL at the first ")" ([^\s)]+), so a link whose URL
+// contains parentheses (Wikipedia-style URLs, some OAuth/download
+// links) rendered with a truncated, wrong href. The scanner counts
+// parenthesis depth instead. Only http(s) URLs become anchors —
+// javascript:/data: destinations stay inert text, exactly as before.
+function splitMarkdownLinkSegments(seg: string): InlineSegment[] {
+  const out: InlineSegment[] = [];
+  let buf = "";
+  let i = 0;
+  const flush = () => {
+    if (buf) {
+      out.push({ kind: "text", text: buf });
+      buf = "";
+    }
+  };
+  while (i < seg.length) {
+    if (seg[i] === "[") {
+      const close = seg.indexOf("]", i + 1);
+      if (close > i + 1) {
+        const label = seg.slice(i + 1, close);
+        if (!label.includes("[") && !label.includes("\n") && seg[close + 1] === "(") {
+          let depth = 1;
+          let j = close + 2;
+          let url = "";
+          let ok = true;
+          while (j < seg.length && depth > 0) {
+            const ch = seg[j];
+            if (
+              ch === " " ||
+              ch === "\t" ||
+              ch === "\n" ||
+              ch === "<" ||
+              ch === ">" ||
+              ch === '"' ||
+              ch === "'"
+            ) {
+              ok = false;
+              break;
+            }
+            if (ch === "(") depth++;
+            if (ch === ")") {
+              depth--;
+              if (depth === 0) break;
+            }
+            url += ch;
+            j++;
+          }
+          if (ok && depth === 0 && /^https?:\/\/./i.test(url)) {
+            flush();
+            out.push({ kind: "link", label, url });
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+    }
+    buf += seg[i];
+    i++;
+  }
+  flush();
+  return out;
+}
+
+function renderInlineMarkdown(text: string, memberAliases: string[]): string {
+  const codeSegments = text.split(/(`[^`\n]+`)/g);
+  return codeSegments
+    .map((seg) => {
+      if (seg.startsWith("`") && seg.endsWith("`") && seg.length >= 2) {
+        return `<code class="md-inline-code">${escapeHtml(seg.slice(1, -1))}</code>`;
+      }
+      const linkSegments = splitMarkdownLinkSegments(seg);
+      return linkSegments
+        .map((part) => {
+          if (part.kind === "link") {
+            return `<a class="md-link" href="${escapeHtml(part.url)}" target="_blank" rel="noopener noreferrer">${renderPlainTextWithMentions(part.label, memberAliases)}</a>`;
+          }
+          const urlSegments = part.text.split(/(https?:\/\/[^\s<>\]"']+)/g);
+          return urlSegments
+            .map((uSeg) => {
+              if (/^https?:\/\//i.test(uSeg)) {
+                let cleanUrl = uSeg;
+                let tail = "";
+                const punctMatch = /([.,;:!?。，；：！？】）》」』>]+)$/.exec(cleanUrl);
+                if (punctMatch) {
+                  cleanUrl = cleanUrl.slice(0, -punctMatch[1].length);
+                  tail = punctMatch[1];
+                }
+                while (cleanUrl.endsWith(")")) {
+                  const opens = (cleanUrl.match(/\(/g) ?? []).length;
+                  const closes = (cleanUrl.match(/\)/g) ?? []).length;
+                  if (closes > opens) {
+                    cleanUrl = cleanUrl.slice(0, -1);
+                    tail = ")" + tail;
+                  } else {
+                    break;
+                  }
+                }
+                if (/^https?:\/\/\S+$/i.test(cleanUrl)) {
+                  return `<a class="md-link" href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cleanUrl)}</a>${escapeHtml(tail)}`;
+                }
+              }
+              let html = renderPlainTextWithMentions(uSeg, memberAliases);
+              html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+              html = html.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+              html = html.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+              return html;
+            })
+            .join("");
+        })
+        .join("");
+    })
+    .join("");
+}
+
+function renderMarkdownBlocks(segment: string, memberAliases: string[]): string {
+  const lines = segment.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  const isTableRow = (s: string) => /^\s*\|.+\|\s*$/.test(s);
+  const isTableSep = (s: string) => /^\s*\|?[\s:|-]+\|\s*$/.test(s);
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if (/^\s*(?:-{3,}|_{3,}|\*{3,})\s*$/.test(line)) {
+      out.push(`<hr class="md-hr" />`);
+      i++;
+      continue;
+    }
+    const hm = /^\s*(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (hm) {
+      const level = hm[1].length;
+      out.push(`<h${level} class="md-h md-h${level}">${renderInlineMarkdown(hm[2], memberAliases)}</h${level}>`);
+      i++;
+      continue;
+    }
+    if (i + 1 < lines.length && isTableRow(line) && isTableSep(lines[i + 1])) {
+      const parseRow = (r: string) =>
+        r
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((c) => c.trim());
+      const headers = parseRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(parseRow(lines[i]));
+        i++;
+      }
+      out.push(
+        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${headers
+          .map((h) => `<th>${renderInlineMarkdown(h, memberAliases)}</th>`)
+          .join("")}</tr></thead><tbody>${rows
+          .map(
+            (r) =>
+              `<tr>${headers
+                .map((_, idx) => `<td>${renderInlineMarkdown(r[idx] ?? "", memberAliases)}</td>`)
+                .join("")}</tr>`
+          )
+          .join("")}</tbody></table></div>`
+      );
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const qLines: string[] = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      out.push(`<blockquote class="md-quote">${renderInlineMarkdown(qLines.join("\n"), memberAliases)}</blockquote>`);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
+        i++;
+      }
+      out.push(
+        `<ul class="md-list">${items
+          .map((it) => `<li>${renderInlineMarkdown(it, memberAliases)}</li>`)
+          .join("")}</ul>`
+      );
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
+        i++;
+      }
+      out.push(
+        `<ol class="md-list">${items
+          .map((it) => `<li>${renderInlineMarkdown(it, memberAliases)}</li>`)
+          .join("")}</ol>`
+      );
+      continue;
+    }
+    const pLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+|(?:-{3,}|_{3,}|\*{3,})\s*$)/.test(lines[i]) &&
+      !(i + 1 < lines.length && isTableRow(lines[i]) && isTableSep(lines[i + 1]))
+    ) {
+      pLines.push(lines[i]);
+      i++;
+    }
+    out.push(`<p class="md-p">${renderInlineMarkdown(pLines.join("\n"), memberAliases)}</p>`);
+  }
+  return out.join("");
+}
+
+// GEN-16: Muse-app widget tokens + choice chips.
+//
+// A Muse reply can embed the Muse app's own options-widget token,
+// [[hatch_widget:widget-<uuid>]]. The token carries only a UUID — the
+// option labels live in the other app's session and never reach Hive,
+// so the original widget cannot be reconstructed. Instead:
+//  1. the raw token is never shown; the bubble gets a slim note with a
+//     "Tampilkan pilihan" button that re-asks (in the user's voice,
+//     through the normal send path) for the options as a plain
+//     numbered list;
+//  2. a reply that then contains a clear numbered pick-list renders
+//     tappable chips under the message; tapping one sends the option
+//     text as the user's next message.
+// Both sends go through the exact same invoke as the composer — the
+// text goes out exactly as composed, nothing appended (the removed
+// context-injection behaviour stays removed).
+const HATCH_WIDGET_TOKEN_RE = /\[\[hatch_widget:[^\]]*\]\]/g;
+
+function stripHatchWidgetTokens(content: string): { clean: string; found: boolean } {
+  if (!content.includes("[[hatch_widget:")) return { clean: content, found: false };
+  let found = /\[\[hatch_widget:[^\]]*\]\]/.test(content);
+  let clean = content.replace(HATCH_WIDGET_TOKEN_RE, "");
+  // A still-streaming reply can end mid-token; hide the partial tail too.
+  if (/\[\[hatch_widget:[^\]]*$/.test(clean)) {
+    found = true;
+    clean = clean.replace(/\[\[hatch_widget:[^\]]*$/, "");
+  }
+  clean = clean
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { clean, found };
+}
+
+// List-row snippets (Messages list, desktop sidebar) surface the
+// last message's raw text — route them through the same cleanup so
+// the token never leaks there either.
+function hiveSnippetText(content: string): string {
+  return stripHatchWidgetTokens(content).clean;
+}
+
+function renderHatchWidgetNote(canReask: boolean): string {
+  return `<div class="hive-widget-note">
+    <span class="hive-widget-note-badge" aria-hidden="true">≡</span>
+    <span class="hive-widget-note-text">${tHtml("交互选项")}</span>
+    ${canReask ? `<button class="hive-widget-note-btn" data-hive-widget-reask type="button">${tHtml("显示选项")}</button>` : ""}
+  </div>`;
+}
+
+function cleanChoiceLabel(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[。.]+$/, "")
+    .trim();
+}
+
+// GEN-22: one choice option — the chip SHOWS `label`; tapping sends
+// `send`. They differ only in the lenient (re-ask answer) parse below.
+interface HiveChoiceOption {
+  label: string;
+  send: string;
+}
+
+// The canned re-ask text the widget-note button sends, in every UI
+// language it can be sent in (zh source + en + id). The next assistant
+// reply after a user message with exactly this text IS the choices
+// answer, so it earns the lenient parse — no pick cue or tight length
+// limits required.
+const HIVE_REASK_TEXTS = [
+  "请把你的选项列成编号列表，不要用组件。",
+  "Please list your options as a numbered list, without a widget.",
+  "Sebutkan pilihanmu sebagai daftar bernomor, tanpa widget.",
+];
+
+function hiveIsReaskText(content: string): boolean {
+  const txt = content.trim();
+  return HIVE_REASK_TEXTS.some((s) => txt === s);
+}
+
+/* ---------- GEN-27: automatic widget re-ask ----------
+   Gen-16's flow asked Adam to notice and tap "Tampilkan pilihan".
+   On device that never happened: the button exists only while the
+   widget reply is the newest message (it vanishes the moment he
+   sends anything himself — including the re-ask he was forced to
+   type by hand at 04:15) and a whole-history busy scan could
+   suppress it entirely. Now, when a choice-widget token lands in
+   the newest, settled assistant reply of the open Direct chat, Hive
+   issues the re-ask ITSELF through the same send path, and the sent
+   message is recorded so the renderer labels it as automatic — it
+   is never disguised as something Adam typed. Guards: once per
+   widget message (persisted), never chained (a widget that answers
+   a re-ask does not auto-fire again; the manual button remains),
+   never while any turn in the chat is busy, only for the chat on
+   screen, and only for a freshly settled reply (30 min) so opening
+   an old chat to read it never sends anything. */
+const HIVE_WIDGET_AUTOREASK_KEY = "v27.widget-autoreask.v1";
+const HIVE_WIDGET_AUTOSENT_KEY = "v27.widget-autosent.v1";
+const HIVE_WIDGET_AUTOREASK_FRESH_MS = 30 * 60 * 1000;
+
+function hiveIdSetLoad(key: string): Set<string> {
+  try {
+    const arr = JSON.parse(localStorage.getItem(key) || "[]") as unknown;
+    return new Set(
+      Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function hiveIdSetSave(key: string, set: Set<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...set].slice(-100)));
+  } catch {
+    /* storage blocked: the guard just won't persist */
+  }
+}
+
+let hiveAutoReaskSet: Set<string> | null = null;
+let hiveAutoSentSet: Set<string> | null = null;
+
+function hiveWidgetAutoHandled(msgId: string): boolean {
+  if (!hiveAutoReaskSet) hiveAutoReaskSet = hiveIdSetLoad(HIVE_WIDGET_AUTOREASK_KEY);
+  return hiveAutoReaskSet.has(msgId);
+}
+
+function hiveIsAutoSentMsg(msgId: string): boolean {
+  if (!hiveAutoSentSet) hiveAutoSentSet = hiveIdSetLoad(HIVE_WIDGET_AUTOSENT_KEY);
+  return hiveAutoSentSet.has(msgId);
+}
+
+let hiveCurrentDirectKey = "";
+let hiveAutoReaskTimer: number | null = null;
+let hiveAutoReaskInFlight = false;
+
+// The widget message that currently qualifies for an automatic
+// re-ask in the (pid, uuid) direct chat, or null. Pure read of the
+// latest snapshot — called on every render, must stay cheap.
+function hiveAutoReaskCandidate(pid: string, uuid: string): string | null {
+  const chat = snapshot?.cueDirectChats?.find(
+    (c) => (c.providerId ?? "cue") === pid && c.accountUuid === uuid,
+  );
+  const msgs = chat?.messages ?? [];
+  const last = msgs[msgs.length - 1];
+  if (!last || last.role !== "assistant" || last.status !== "done") return null;
+  if (Date.now() - last.createdAtMs > HIVE_WIDGET_AUTOREASK_FRESH_MS) return null;
+  if (!stripHatchWidgetTokens(last.content).found) return null;
+  if (hiveWidgetAutoHandled(last.id)) return null;
+  if (
+    msgs.some(
+      (m) => m.status === "sending" || m.status === "streaming" || m.status === "queued",
+    )
+  ) {
+    return null;
+  }
+  // Never chain: if the previous user message is already a re-ask
+  // (Adam's own or an automatic one), Muse answered it with another
+  // widget — stop here; the manual button stays available.
+  for (let j = msgs.length - 2; j >= 0; j--) {
+    if (msgs[j].role === "user") {
+      if (hiveIsReaskText(msgs[j].content)) return null;
+      break;
+    }
+    if (msgs[j].role !== "assistant") break;
+  }
+  return last.id;
+}
+
+function hiveScheduleWidgetAutoReask(pid: string, uuid: string): void {
+  hiveCurrentDirectKey = `${pid}:${uuid}`;
+  if (hiveAutoReaskTimer !== null || hiveAutoReaskInFlight) return;
+  const msgId = hiveAutoReaskCandidate(pid, uuid);
+  if (!msgId) return;
+  hiveAutoReaskTimer = window.setTimeout(() => {
+    hiveAutoReaskTimer = null;
+    void hiveRunWidgetAutoReask(pid, uuid, msgId);
+  }, 500);
+}
+
+async function hiveRunWidgetAutoReask(
+  pid: string,
+  uuid: string,
+  msgId: string,
+): Promise<void> {
+  if (hiveAutoReaskInFlight || cueDirectSending) return;
+  if (hiveCurrentDirectKey !== `${pid}:${uuid}`) return; // Adam moved on
+  if (hiveAutoReaskCandidate(pid, uuid) !== msgId) return; // state changed
+  if (document.querySelector("#cue-direct-stop-btn")) return;
+  // Mark BEFORE sending so re-renders during the send cannot refire.
+  if (!hiveAutoReaskSet) hiveAutoReaskSet = hiveIdSetLoad(HIVE_WIDGET_AUTOREASK_KEY);
+  hiveAutoReaskSet.add(msgId);
+  hiveIdSetSave(HIVE_WIDGET_AUTOREASK_KEY, hiveAutoReaskSet);
+  hiveAutoReaskInFlight = true;
+  cueDirectSending = true;
+  const text = t("请把你的选项列成编号列表，不要用组件。");
+  const scrollKey = `direct:${pid}:${uuid}`;
+  forceChatScrollBottomKeys.add(scrollKey);
+  try {
+    snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+      providerId: pid,
+      uuid,
+      content: text,
+    });
+    // Identify the user message Hive just sent so the renderer can
+    // label it as automatic (never disguised as Adam's own typing).
+    const chat = snapshot?.cueDirectChats?.find(
+      (c) => (c.providerId ?? "cue") === pid && c.accountUuid === uuid,
+    );
+    const sent = [...(chat?.messages ?? [])]
+      .reverse()
+      .find((m) => m.role === "user" && m.content.trim() === text.trim());
+    if (sent) {
+      if (!hiveAutoSentSet) hiveAutoSentSet = hiveIdSetLoad(HIVE_WIDGET_AUTOSENT_KEY);
+      hiveAutoSentSet.add(sent.id);
+      hiveIdSetSave(HIVE_WIDGET_AUTOSENT_KEY, hiveAutoSentSet);
+    }
+    forceChatScrollBottomKeys.add(scrollKey);
+  } catch {
+    // Send failed: un-mark so the manual "Tampilkan pilihan" button
+    // (still live on the widget reply) remains as the fallback.
+    hiveAutoReaskSet?.delete(msgId);
+    if (hiveAutoReaskSet) hiveIdSetSave(HIVE_WIDGET_AUTOREASK_KEY, hiveAutoReaskSet);
+  } finally {
+    hiveAutoReaskInFlight = false;
+    cueDirectSending = false;
+    rerenderPreservingScroll();
+  }
+}
+
+// Split one list item into (label, description). A dash separator
+// (— / – / --) introduces an explanation of the option; a colon
+// separator usually introduces part of the option's VALUE
+// ("Warna: Merah"), which is why the send rule below treats them
+// differently.
+function splitChoiceLabelDesc(item: string): {
+  label: string;
+  desc: string | null;
+  sep: "dash" | "colon" | null;
+} {
+  const dash = item.match(/^(.*?)\s+(?:—|–|--)\s+(.+)$/);
+  if (dash) return { label: dash[1], desc: dash[2], sep: "dash" };
+  const colon = item.match(/^(.*?)[:：]\s+(.+)$/);
+  if (colon) return { label: colon[1], desc: colon[2], sep: "colon" };
+  return { label: item, desc: null, sep: null };
+}
+
+// GEN-22 lenient pick-list parse — used ONLY for the assistant reply
+// that answers our own "Tampilkan pilihan" re-ask. Real Muse
+// replies defeated the conservative detector: bold option names,
+// em-dash descriptions, items longer than 60 chars, bullet lists.
+// Rules here:
+//  - numbered (1. / 1)) or bulleted (-, *, •) runs, blank lines and
+//    indented continuation lines allowed inside a run, code fences
+//    excluded, intro/outro prose allowed around the list;
+//  - 2–8 items; each item ≤ 240 chars after markdown cleanup and
+//    URL-free; the chip label (text before a dash/colon description)
+//    must be ≤ 80 chars and non-empty;
+//  - SEND RULE (documented choice): with a DASH description the tap
+//    sends the label alone — the tail is an explanation of the
+//    option, not part of its name. With a COLON description the tap
+//    sends the full item, because the tail is usually the option's
+//    value. No separator → label == full item == send text.
+//  - if dash-split labels collide, every chip in the run falls back
+//    to sending its full item text (an ambiguous short answer is
+//    worse than a long exact one); fully identical items reject the
+//    run.
+function parseReaskChoiceOptions(content: string): HiveChoiceOption[] | null {
+  const lines = content.split("\n");
+  type Run = { items: string[] };
+  const runs: Run[] = [];
+  let inFence = false;
+  let current: Run | null = null;
+  let lastNum = 0;
+  const numRe = /^\s{0,3}(\d{1,2})[.)]\s+(.+?)\s*$/;
+  const bulRe = /^\s{0,3}[-*•]\s+(.+?)\s*$/;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      current = null;
+      continue;
+    }
+    if (inFence) {
+      current = null;
+      continue;
+    }
+    const nm = numRe.exec(line);
+    const bm = nm ? null : bulRe.exec(line);
+    if (nm) {
+      const num = Number(nm[1]);
+      if (current && num === lastNum + 1) {
+        current.items.push(nm[2]);
+      } else {
+        current = { items: [nm[2]] };
+        runs.push(current);
+      }
+      lastNum = num;
+    } else if (bm) {
+      if (!current) {
+        current = { items: [] };
+        runs.push(current);
+      }
+      current.items.push(bm[1]);
+      lastNum = 0;
+    } else if (!line.trim()) {
+      // blank line: the run survives (items are often blank-separated)
+    } else if (current && /^\s{2,}\S/.test(line)) {
+      // indented continuation of the previous item
+      const items = current.items;
+      items[items.length - 1] = `${items[items.length - 1]} ${line.trim()}`;
+    } else {
+      current = null;
+    }
+  }
+  for (let r = runs.length - 1; r >= 0; r--) {
+    const items = runs[r].items.map(cleanChoiceLabel);
+    if (items.length < 2 || items.length > 8) continue;
+    if (items.some((it) => it.length === 0 || it.length > 240)) continue;
+    if (items.some((it) => /https?:\/\/|www\./i.test(it))) continue;
+    const parts = items.map(splitChoiceLabelDesc);
+    if (parts.some((p) => p.label.trim().length === 0 || p.label.trim().length > 80)) continue;
+    const labels = parts.map((p) => p.label.trim());
+    const labelsDistinct =
+      new Set(labels.map((l) => l.toLowerCase())).size === labels.length;
+    const fullDistinct =
+      new Set(items.map((l) => l.toLowerCase())).size === items.length;
+    if (!fullDistinct) continue;
+    return parts.map((p, i) => ({
+      label: labels[i],
+      send: p.sep === "dash" && labelsDistinct ? labels[i] : items[i],
+    }));
+  }
+  return null;
+}
+
+// Conservative pick-list detection. Returns the option labels when the
+// reply reads as "pick one of these", else null. Rules:
+//  - the numbered run is sequential from 1 (1. or 1) style), 2–6 items,
+//    outside code fences; blank lines may separate items, any other
+//    line breaks the run;
+//  - every item is short (<= 60 chars after markdown cleanup), single
+//    line, not a sub-heading (no trailing ":"), contains no URL, and
+//    the labels are mutually distinct;
+//  - the prose around the list carries a pick cue — a question mark or
+//    a choose/pick word (EN/ID/ZH);
+//  - the whole reply stays modest (<= 1600 chars), so long prose
+//    answers that merely contain a list are not mistaken for choices.
+const CHOICE_PICK_CUE_RE =
+  /(\?|？|which|choose|pick|select|option|pilih|yang mana|klik|ketuk|silakan|请选择|哪个|你想|想用哪)/i;
+
+function detectChoiceOptions(content: string): HiveChoiceOption[] | null {
+  if (content.length > 1600) return null;
+  const lines = content.split("\n");
+  type Run = { start: number; items: string[] };
+  const runs: Run[] = [];
+  let inFence = false;
+  let current: Run | null = null;
+  const itemRe = /^\s{0,3}(\d{1,2})[.)]\s+(.+?)\s*$/;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      current = null;
+      continue;
+    }
+    if (inFence) {
+      current = null;
+      continue;
+    }
+    const m = itemRe.exec(line);
+    if (m) {
+      const num = Number(m[1]);
+      if (current && num === current.items.length + 1) {
+        current.items.push(m[2]);
+      } else if (num === 1) {
+        current = { start: idx, items: [m[2]] };
+        runs.push(current);
+      } else {
+        current = null;
+      }
+    } else if (line.trim()) {
+      current = null;
+    }
+  }
+  for (let r = runs.length - 1; r >= 0; r--) {
+    const run = runs[r];
+    if (run.items.length < 2 || run.items.length > 6) continue;
+    const labels = run.items.map(cleanChoiceLabel);
+    if (labels.some((l) => l.length === 0 || l.length > 60)) continue;
+    if (labels.some((l) => /[:：]$/.test(l) || /https?:\/\//i.test(l))) continue;
+    if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) continue;
+    const prose = lines
+      .filter((_, i) => i < run.start || i >= run.start + run.items.length)
+      .join("\n");
+    if (!CHOICE_PICK_CUE_RE.test(prose)) continue;
+    // Conservative path: what the chip shows is exactly what it sends.
+    return labels.map((label) => ({ label, send: label }));
+  }
+  return null;
+}
+
+function renderMessageTextWithMentions(content: string, memberAliases: string[]): string {
+  const normalized = content.replace(/\r\n/g, "\n");
+  const fenceRegex = /```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*?)```/g;
+  let out = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(normalized)) !== null) {
+    if (match.index > cursor) {
+      out += renderMarkdownBlocks(normalized.slice(cursor, match.index), memberAliases);
+    }
+    const lang = match[1]?.trim() || "text";
+    const code = match[2].replace(/\n$/, "");
+    out += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(lang)}</span><button class="md-copy-code-btn" type="button">${tHtml("复制代码")}</button></div><pre class="md-pre"><code>${escapeHtml(code)}</code></pre></div>`;
+    cursor = match.index + match[0].length;
+  }
+  const tail = normalized.slice(cursor);
+  const openMatch = /```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*)$/.exec(tail);
+  if (openMatch) {
+    const before = tail.slice(0, openMatch.index);
+    if (before) {
+      out += renderMarkdownBlocks(before, memberAliases);
+    }
+    const lang = openMatch[1]?.trim() || "text";
+    const code = openMatch[2];
+    out += `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(lang)}</span><button class="md-copy-code-btn" type="button">${tHtml("复制代码")}</button></div><pre class="md-pre"><code>${escapeHtml(code)}</code></pre></div>`;
+  } else if (tail) {
+    out += renderMarkdownBlocks(tail, memberAliases);
+  }
+  return out || renderPlainTextWithMentions(content, memberAliases);
+}
+
+function formatReviewStageChain(labels: string[]): string {
+  if (labels.length < 2) return "";
+  return labels
+    .map((label, idx) => {
+      const stage =
+        idx === 0
+          ? t("初稿")
+          : idx === labels.length - 1 && labels.length >= 3
+            ? t("综合定稿")
+            : t("交叉评审");
+      return `${label}（${stage}）`;
+    })
+    .join(" → ");
+}
+
+function formatComposerHintText(
+  draft: string,
+  selectedTargets: AccountKey[],
+  members: Array<{ key: AccountKey; alias: string; categoryId: string }>,
+  workflowMode: GroupWorkflowMode = "parallel",
+  maxRelayHops = 2,
+  selectedAutoChannels: Array<{ id: string; label: string }> = []
+): string {
+  const inline = extractComposerAtMentions(draft, members);
+  const modeSuffix =
+    workflowMode === "review"
+      ? t(" · 评审流（初稿 → 评审 → 定稿）")
+      : workflowMode === "a2a_relay"
+        ? t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
+        : "";
+  if (inline.hasMention) {
+    if (inline.isAll) {
+      return t("检测到 @全体成员：将按排队限流向全员转发{0}", modeSuffix);
+    }
+    const inlineCats = new Set(
+      inline.targets
+        .map((tk) => members.find((m) => sameAccountKey(m.key, tk))?.categoryId)
+        .filter((x): x is string => Boolean(x))
+    );
+    const extraAuto = selectedAutoChannels.filter((c) => !inlineCats.has(c.id));
+    if (workflowMode === "review") {
+      const reviewLabels = [
+        ...inline.labels.map((l) => `@${l}`),
+        ...extraAuto.map((c) => t("{0}(自动)", c.label)),
+      ];
+      if (reviewLabels.length >= 2) {
+        return t("检测到正文 @，评审流顺序：{0}", formatReviewStageChain(reviewLabels));
+      }
+    }
+    if (extraAuto.length > 0) {
+      return t("检测到正文 @{0}：将同时转发给 {1}{2}", inline.labels.join("、@"), extraAuto
+        .map((c) => t("{0}(自动选号)", c.label))
+        .join("、"), modeSuffix);
+    }
+    return t("检测到正文 @{0}：将仅转发给被提及成员{1}", inline.labels.join("、@"), modeSuffix);
+  }
+  const hasExplicit = selectedTargets.length > 0;
+  const hasAuto = selectedAutoChannels.length > 0;
+  if (hasExplicit || hasAuto) {
+    const parts: string[] = [];
+    for (const t of selectedTargets) {
+      parts.push(
+        `@${members.find((m) => sameAccountKey(m.key, t))?.alias ?? t.uuid.slice(0, 6)}`
+      );
+    }
+    for (const ac of selectedAutoChannels) {
+      parts.push(t("{0}(自动按额度选号)", ac.label));
+    }
+    if (workflowMode === "review" && parts.length >= 2) {
+      return t("评审流顺序：{0}", formatReviewStageChain(parts));
+    }
+    return t("仅向 {0} 发送{1}", parts.join("、"), modeSuffix);
+  }
+  if (workflowMode === "review") {
+    return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
+  }
+  if (workflowMode === "a2a_relay") {
+    return t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
+  }
+  return t("向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）");
+}
+
+function getLatestRoundCompletedReplies(
+  state: ManagerSnapshot,
+  group: GroupChatRecord
+): { userText: string; replies: Array<{ speaker: string; text: string }> } | null {
+  // GEN-24.1: same defensive reads as the group stage renderer.
+  const messages = group.messages ?? [];
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return null;
+  const replies = messages
+    .slice(lastUserIdx + 1)
+    .filter((m) => m.role === "assistant" && m.status === "done" && (m.content ?? "").trim().length > 0)
+    .map((m) => ({
+      speaker: resolveGroupMessageSenderName(state, m),
+      text: (m.content ?? "").trim(),
+    }));
+  if (replies.length === 0) return null;
+  return { userText: (messages[lastUserIdx].content ?? "").trim(), replies };
+}
+
+/* GEN-24: groups stored with a retired workflow mode (review /
+   a2a_relay) are written back to parallel the first time they are
+   opened after the pruning — once per group per session. */
+const hiveWorkflowNormalized = new Set<string>();
+function hiveForceParallelWorkflow(group: GroupChatRecord): void {
+  const mode = group.workflowMode ?? "parallel";
+  if (mode === "parallel" || hiveWorkflowNormalized.has(group.id)) return;
+  hiveWorkflowNormalized.add(group.id);
+  void callCommand("update_group_workflow", {
+    groupId: group.id,
+    workflowMode: "parallel",
+    maxRelayHops: group.maxRelayHops ?? 2,
+  }).catch(() => undefined);
+}
+
+function renderGroupRightStage(state: ManagerSnapshot): string {
+  const activeGroup = state.activeGroupId
+    ? state.groupChats.find((g) => g.id === state.activeGroupId)
+    : undefined;
+
+  if (!activeGroup) {
+    return `
+      <main class="right-placeholder">
+        <div class="stage-card">
+          <div class="stage-logo-tile group-stage-icon">${ICON_GROUP}</div>
+          <div class="placeholder-title">${tHtml("创建你的跨服务 AI 群聊")}</div>
+          <div class="placeholder-desc">${tHtml("支持 Muse / Hark / Cue 网页账号与 OpenAI API / 本地 CLI 混编入群，成员并行作答，各自绑定独立会话。")}</div>
+          <div class="stage-card-actions">
+            <button id="stage-create-group-btn" class="btn primary" type="button">${tHtml("+ 创建群聊")}</button>
+          </div>
+        </div>
+      </main>
+    `;
+  }
+
+  // GEN-24 PRUNING (brief §3): the Review and A2A Relay group
+  // workflows are REMOVED — Parallel is the only group mode now.
+  // The stage always renders/sends as parallel, and a group still
+  // stored with a retired mode is normalized back to parallel once
+  // (engine command unchanged; the shell stops offering the modes).
+  hiveForceParallelWorkflow(activeGroup);
+  // GEN-24.1: normalize the two collections once — every read below
+  // goes through these locals, so a group record missing members or
+  // messages (legacy / partial payload) renders an empty stage
+  // instead of throwing out of render().
+  const groupMembers = activeGroup.members ?? [];
+  const groupMessages = activeGroup.messages ?? [];
+  const workflowMode: GroupWorkflowMode = "parallel";
+  const maxRelayHops = activeGroup.maxRelayHops ?? 2;
+  const draftVal = groupDrafts[activeGroup.id] ?? "";
+  const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
+    groupMembers.some((m) => sameAccountKey(m, t))
+  );
+  const memberEntries = groupMembers.map((m) => {
+    const meta = resolveMemberMeta(state, m);
+    const isNeedsAuth = groupMessages.some(
+      (msg) =>
+        msg.status === "needs_auth" && msg.sender && sameAccountKey(msg.sender, m)
+    );
+    const isBusy = groupMessages.some(
+      (msg) =>
+        (msg.status === "queued" || msg.status === "sending" || msg.status === "streaming") &&
+        msg.sender &&
+        sameAccountKey(msg.sender, m)
+    );
+    const hasBinding = !meta.isExternal && Boolean(
+      (activeGroup.threadBindings ?? []).some((tb) => sameAccountKey(tb.member, m))
+    );
+    return {
+      key: m,
+      isExternal: meta.isExternal,
+      acc: meta.acc,
+      ext: meta.ext,
+      providerShort: meta.providerShort,
+      alias: meta.alias,
+      loggedOut: meta.loggedOut,
+      warm: meta.warm,
+      isNeedsAuth,
+      isBusy,
+      hasBinding,
+    };
+  });
+
+  const targetCategories = groupByMemberCategory(
+    state,
+    memberEntries.filter((m) => !m.loggedOut)
+  );
+  const explicitTargetCats = new Set(
+    selectedTargets.map((t) => resolveMemberCategory(state, t).id)
+  );
+  const selectedAutoIds = (groupAutoChannels[activeGroup.id] ?? []).filter(
+    (catId) =>
+      !explicitTargetCats.has(catId) &&
+      targetCategories.some((c) => c.id === catId && c.items.length >= 2)
+  );
+  if ((groupAutoChannels[activeGroup.id] ?? []).length !== selectedAutoIds.length) {
+    groupAutoChannels[activeGroup.id] = selectedAutoIds;
+  }
+  const selectedAutoChannels = selectedAutoIds
+    .map((id) => {
+      const cat = targetCategories.find((c) => c.id === id);
+      return cat ? { id: cat.id, label: cat.label } : null;
+    })
+    .filter((x): x is { id: string; label: string } => Boolean(x));
+
+  const groupAliasCounts = new Map<string, number>();
+  for (const m of memberEntries) {
+    const k = m.alias.trim().toLowerCase();
+    groupAliasCounts.set(k, (groupAliasCounts.get(k) ?? 0) + 1);
+  }
+  const memberAliases = memberEntries.flatMap((m) => {
+    const tag = memberProviderTag(m.key.providerId);
+    return [`${m.alias}(${tag})`, `${tag}:${m.alias}`, m.alias];
+  });
+  const composerMembers = memberEntries.map((m) => ({
+    key: m.key,
+    alias: m.alias,
+    providerShort: memberProviderTag(m.key.providerId),
+    categoryId: resolveMemberCategory(state, m.key).id,
+  }));
+  const targetHint = formatComposerHintText(
+    draftVal,
+    selectedTargets,
+    composerMembers,
+    workflowMode,
+    maxRelayHops,
+    selectedAutoChannels
+  );
+  const knowledgeCount =
+    (activeGroup.sharedContext?.trim() ? 1 : 0) +
+    (activeGroup.sharedSkills ?? []).filter((s) => s.enabled).length;
+  const canPinRound = Boolean(getLatestRoundCompletedReplies(state, activeGroup));
+
+  const groupQ = groupSearchQuery.trim().toLowerCase();
+  const visibleGroupMessages = groupQ
+    ? groupMessages.filter(
+        (m) =>
+          (m.content ?? "").toLowerCase().includes(groupQ) ||
+          (m.senderName ?? "").toLowerCase().includes(groupQ)
+      )
+    : groupMessages;
+
+  let prevGroupMsgMs: number | null = null;
+  let prevGroupSide: string | null = null;
+  const msgsHtml =
+    groupMessages.length === 0
+      ? `
+        <div class="group-empty-chat">
+          <div class="group-empty-title">${tHtml("群聊已就绪")}</div>
+          <div class="group-empty-desc">${tHtml("成员会并行作答；输入 @ 可模糊点名，网页成员将自动绑定独立专属会话。")}</div>
+        </div>
+      `
+      : visibleGroupMessages.length === 0
+        ? `
+          <div class="group-empty-chat">
+            <div class="group-empty-title">${tHtml("未找到匹配消息")}</div>
+            <div class="group-empty-desc">${tHtml("关键词「{0}」无命中结果。", escapeHtml(groupSearchQuery))}</div>
+          </div>
+        `
+        : visibleGroupMessages
+            .map((msg: GroupChatMessage) => {
+            const showTimeDivider = shouldShowChatTimeDivider(prevGroupMsgMs, msg.createdAtMs);
+            prevGroupMsgMs = msg.createdAtMs;
+            // GEN-10: same Telegram-style grouping as direct chat —
+            // consecutive messages from the same sender continue the
+            // previous block (avatar/name not repeated).
+            const groupSideKey =
+              msg.role === "user"
+                ? "user"
+                : `a:${msg.sender?.providerId ?? ""}:${msg.sender?.uuid ?? ""}:${msg.senderName ?? ""}`;
+            const groupGrouped = !showTimeDivider && prevGroupSide === groupSideKey;
+            prevGroupSide = groupSideKey;
+            const timeDividerHtml = showTimeDivider
+              ? `<div class="chat-time-divider"><span>${escapeHtml(formatChatDividerTime(msg.createdAtMs))}</span></div>`
+              : "";
+            if (msg.role === "user") {
+              // GEN-24.1: targets/content are not guaranteed on
+              // legacy message records — read them defensively.
+              const msgTargets = msg.targets ?? [];
+              const targetSummary =
+                !(msg.content ?? "").includes("@") &&
+                msgTargets.length > 0 &&
+                msgTargets.length < groupMembers.length
+                  ? `<div class="group-msg-targets">@${msgTargets
+                      .map((t) => {
+                        const meta = resolveMemberMeta(state, t);
+                        const isDup =
+                          (groupAliasCounts.get(meta.alias.trim().toLowerCase()) ?? 0) > 1;
+                        return isDup
+                          ? `${meta.alias}(${memberProviderTag(t.providerId)})`
+                          : meta.alias;
+                      })
+                      .map(escapeHtml)
+                      .join(" · @")}</div>`
+                  : "";
+              return `
+                ${timeDividerHtml}
+                <div class="group-msg user ${groupGrouped ? "is-grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">
+                  <div class="group-msg-user-col">
+                    <div class="group-bubble user">
+                      ${targetSummary}
+                      <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content ?? "", memberAliases)}</div>
+                      <div class="group-msg-foot">${escapeHtml(formatShortTime(msg.createdAtMs))}</div>
+                      <div class="group-save-ctx-wrap">
+                        <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>
+                        <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>
+                      </div>
+                    </div>
+                  </div>
+                  ${renderUserAvatarHtml()}
+                </div>
+              `;
+            }
+
+            const senderKey = msg.sender;
+            const meta = senderKey ? resolveMemberMeta(state, senderKey) : null;
+            const senderDisplayName = resolveGroupMessageSenderName(state, msg);
+            const jumpAttrs = senderKey
+              ? meta?.isExternal
+                ? `data-open-ext-agent-id="${escapeHtml(senderKey.uuid)}"`
+                : `data-jump-provider="${escapeHtml(senderKey.providerId)}" data-jump-uuid="${escapeHtml(senderKey.uuid)}"`
+              : "";
+            // GEN-10: error / needs_auth no longer duplicate as head
+            // pills — the compact failed row under the message carries
+            // the state and its actions.
+            const statusPill =
+              msg.status === "queued"
+                ? `<span class="group-status-pill queued">${tHtml("候场中")}</span>`
+                : msg.status === "sending"
+                  ? `<span class="group-status-pill sending">${tHtml("思考中…")}</span>`
+                  : msg.status === "streaming"
+                    ? `<span class="group-status-pill streaming">${tHtml("输入中…")}</span>`
+                    : "";
+            const stagePill = msg.stageLabel
+              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}</span>`
+              : "";
+
+            const mediaItems = msg.media ?? [];
+            const mediaHtml =
+              mediaItems.length > 0
+                ? `<div class="group-msg-media">
+                    ${mediaItems
+                      .map((m) => {
+                        if (m.kind === "image") {
+                          return `<a class="group-media-img-link" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(m.name || t("点击查看大图"))}"><img class="group-media-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
+                        }
+                        if (m.kind === "video") {
+                          return `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>`;
+                        }
+                        return `<a class="group-media-file" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
+                      })
+                      .join("")}
+                  </div>`
+                : "";
+
+            // GEN-16: same widget-token cleanup as direct chat, but
+            // note-only — group sends carry target/workflow state, so
+            // there is no re-ask button here (see GEN8_REPORT gen-16).
+            const groupWidgetStrip = stripHatchWidgetTokens(msg.content ?? "");
+            const groupDisplayContent = groupWidgetStrip.clean;
+            const bodyContent =
+              groupDisplayContent.trim() || mediaHtml
+                ? `${groupDisplayContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(groupDisplayContent, memberAliases)}</div>` : ""}${mediaHtml}`
+                : msg.status === "queued"
+                  ? `<div class="group-msg-pending">${tHtml("正在协调成员次序，稍后接入发言…")}</div>`
+                  : msg.status === "sending"
+                    ? `<div class="group-msg-pending">${tHtml("已收到问题，正在组织思路…")}</div>`
+                    : msg.status === "streaming"
+                      ? `<div class="group-msg-pending">${tHtml("正在输入回复内容…")}</div>`
+                      : "";
+
+            const canSyncReply = Boolean(
+              senderKey &&
+                !meta?.isExternal &&
+                msg.status !== "queued" &&
+                msg.status !== "sending" &&
+                msg.status !== "streaming"
+            );
+            const isSyncing = syncingMsgIds.has(msg.id);
+            const syncBtnHtml = canSyncReply
+              ? `<button class="group-pin-icon-btn ${isSyncing ? "is-spinning" : ""}" data-sync-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("同步最新回复（不重发）")}" aria-label="${tHtml("同步最新回复")}" type="button" ${isSyncing ? "disabled" : ""}>${ICON_REFRESH}</button>`
+              : "";
+            const pinBtnHtml = (msg.content ?? "").trim()
+              ? `<button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>`
+              : "";
+            const copyBtnHtml = (msg.content ?? "").trim()
+              ? `<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>`
+              : "";
+            const pinHoverAction =
+              syncBtnHtml || pinBtnHtml || copyBtnHtml
+                ? `<div class="group-save-ctx-wrap ${isSyncing ? "is-active" : ""}">${copyBtnHtml}${syncBtnHtml}${pinBtnHtml}</div>`
+                : "";
+
+            // GEN-10: group failures use the same compact inline failed
+            // row as direct chat — small marker + small text actions,
+            // never a full-width error card with the raw backend text.
+            const authCard =
+              msg.status === "needs_auth"
+                ? `
+                  <div class="hive-msg-failed is-auth">
+                    <span class="hive-msg-failed-mark" aria-hidden="true">!</span>
+                    <span class="hive-msg-failed-label">${tHtml("需重新登录")}</span>
+                    <span class="hive-msg-failed-actions">
+                      <button class="hive-msg-failed-act" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>
+                      ${canSyncReply ? `<button class="hive-msg-failed-act" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
+                      ${senderKey ? `<button class="hive-msg-failed-act" type="button" ${jumpAttrs}>${tHtml("前往该账号授权 →")}</button>` : ""}
+                    </span>
+                  </div>
+                `
+                : msg.status === "error"
+                  ? `
+                    <div class="hive-msg-failed">
+                      <span class="hive-msg-failed-mark" aria-hidden="true">!</span>
+                      <span class="hive-msg-failed-label">${tHtml("发送受阻")}</span>
+                      <span class="hive-msg-failed-actions">
+                        <button class="hive-msg-failed-act" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>
+                        ${canSyncReply ? `<button class="hive-msg-failed-act" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
+                        ${senderKey ? `<button class="hive-msg-failed-act" type="button" ${jumpAttrs}>${meta?.isExternal ? t("检查配置") : t("前往查看")}</button>` : ""}
+                      </span>
+                    </div>
+                  `
+                  : "";
+
+            return `
+              ${timeDividerHtml}
+              <div class="group-msg assistant hive-team-msg ${groupGrouped ? "is-grouped" : ""}" style="${hiveIdcStyle(meta?.acc ?? { uuid: senderKey?.uuid ?? senderDisplayName })}" data-msg-id="${escapeHtml(msg.id)}">
+                <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? t("点击编辑「{0}」配置", escapeHtml(senderDisplayName)) : t("点击切换到「{0}」原生会话页", escapeHtml(senderDisplayName))}" ${jumpAttrs}>
+                  ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
+                </button>
+                <div class="group-msg-col">
+                  <div class="group-msg-head">
+                    <span class="group-msg-name">${escapeHtml(senderDisplayName)}</span>
+                    <span class="group-msg-time">${escapeHtml(formatShortTime(msg.createdAtMs))}</span>
+                    ${meta ? `<span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>` : ""}
+                    ${msg.autoRoutedChannel ? `<span class="group-auto-pill" title="${tHtml("由渠道按剩余额度自动选号")}">${tHtml("自动选号")}</span>` : ""}
+                    ${stagePill}
+                    ${statusPill}
+                  </div>
+                  <div class="group-bubble assistant ${msg.status === "needs_auth" ? "needs-auth" : msg.status === "error" ? "has-error" : ""}">
+                    ${bodyContent}
+                    ${groupWidgetStrip.found ? renderHatchWidgetNote(false) : ""}
+                    ${authCard}
+                    ${pinHoverAction}
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+  const isMobile = isMobilePlatform(state.platform);
+  const selectedTargetLabel =
+    selectedTargets.length === 0 && selectedAutoChannels.length === 0
+      ? t("全体成员")
+      : selectedTargets.length + selectedAutoChannels.length === 1
+        ? selectedTargets[0]
+          ? `@${resolveMemberMeta(state, selectedTargets[0]).alias}`
+          : t("{0}(自动)", selectedAutoChannels[0].label)
+        : t("已选 {0} 项", selectedTargets.length + selectedAutoChannels.length);
+  const desktopTargetChipsHtml = targetCategories
+    .map((cat) => {
+      const allCatSelected =
+        cat.items.length > 0 &&
+        cat.items.every((m) => selectedTargets.some((t) => sameAccountKey(t, m.key)));
+      const isAutoActive = selectedAutoIds.includes(cat.id);
+      const autoBtnHtml =
+        cat.items.length >= 2
+          ? `<button class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}" data-group-target-auto="${escapeHtml(cat.id)}" type="button">${tHtml("自动")}</button>`
+          : "";
+      return `
+        <div class="target-category-group">
+          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" title="${escapeHtml(cat.label)}" type="button">${renderCategoryIcon(state, cat)}</button>
+          <div class="target-category-items">
+            ${autoBtnHtml}
+            ${cat.items
+              .map((m) => {
+                const selectedIdx = selectedTargets.findIndex((t) => sameAccountKey(t, m.key));
+                const activeTarget = selectedIdx >= 0;
+                const orderPrefix = ""; // GEN-24: review-mode ordering retired with the mode
+                return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button">${orderPrefix}@${escapeHtml(m.alias)}</button>`;
+              })
+              .join("")}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const desktopHeaderHtml = `
+    <div class="group-chat-header wx-group-header" data-wx-drag="1">
+      <div class="group-header-main" data-wx-drag="1">
+        <div class="group-header-title-row" data-wx-drag="1">
+          ${renderDesktopPaneToggleGroup()}
+          <h2 class="group-chat-title">${escapeHtml(activeGroup.name)}</h2>
+          <span class="wx-group-count-txt">(${groupMembers.length})</span>
+        </div>
+      </div>
+      <div class="group-header-actions wx-group-hdr-ops">
+        <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
+        <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
+      </div>
+    </div>
+  `;
+
+  const mobileHeaderHtml = `
+    <div class="group-chat-header wx-mob-group-header">
+      <div class="wx-mob-group-top-row">
+        <div class="wx-mob-group-left">
+          <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">←</button>
+          <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
+          <span class="wx-group-count-txt">(${groupMembers.length})</span>
+        </div>
+        <div class="wx-mob-group-right">
+          <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
+          <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
+        </div>
+      </div>
+      ${
+        mobileGroupToolsOpen
+          ? `
+        <div class="wx-mob-group-tools-drawer">
+          <div class="group-member-bar">
+            ${groupByMemberCategory(state, memberEntries)
+              .map(
+                (cat) => `
+                  <div class="member-category-group">
+                    <span class="member-category-badge" title="${escapeHtml(cat.label)}" aria-label="${escapeHtml(cat.label)}">${renderCategoryIcon(state, cat)}</span>
+                    ${cat.items
+                      .map((m) => {
+                        const chipAttrs = m.isExternal
+                          ? `data-open-ext-agent-id="${escapeHtml(m.key.uuid)}"`
+                          : `data-jump-provider="${escapeHtml(m.key.providerId)}" data-jump-uuid="${escapeHtml(m.key.uuid)}"`;
+                        const chipTitle = m.isExternal
+                          ? t("点击编辑「{0}」直连配置", escapeHtml(m.alias))
+                          : m.hasBinding
+                            ? t("已绑定群专属会话 · 点击进入「{0}」({1}) 页面", escapeHtml(m.alias), escapeHtml(cat.label))
+                            : t("点击进入「{0}」({1}) 原生会话页", escapeHtml(m.alias), escapeHtml(cat.label));
+                        return `
+                          <button
+                            class="group-member-chip ${m.isNeedsAuth ? "warn" : m.isBusy ? "busy" : m.loggedOut ? "offline" : m.warm ? "warm" : ""}"
+                            ${chipAttrs}
+                            title="${chipTitle}"
+                            type="button"
+                          >
+                            <span class="group-chip-dot"></span>
+                            <span class="group-chip-name">${escapeHtml(m.alias)}</span>
+                            ${m.hasBinding ? `<span class="group-chip-provider">${tHtml("会话")}</span>` : ""}
+                          </button>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                `
+              )
+              .join("")}
+          </div>
+          <div class="workflow-mode-group hive-drawer-modes">
+            <span class="workflow-label">${tHtml("模式")}</span>
+            <span class="workflow-mode-btn active hive-mode-static">${tHtml("并行")}</span>
+          </div>
+          <div class="group-header-actions wx-mob-group-ops">
+            ${
+              newTopicConfirmGroupId === activeGroup.id
+                ? `
+                  <div class="new-topic-confirm">
+                    <span class="new-topic-confirm-label">${tHtml("开启新话题：")}</span>
+                    <button id="group-new-topic-keep-btn" class="btn primary" type="button">${tHtml("保留共享上下文")}</button>
+                    <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全部清空")}</button>
+                    <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+                  </div>
+                `
+                : `
+                  <button id="group-new-topic-btn" class="btn" type="button">${tHtml("新话题")}</button>
+                  ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}
+                  <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("知识库{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
+                  <button id="group-edit-members-btn" class="btn" type="button">${tHtml("编辑成员")}</button>
+                  <button id="group-export-md-btn" class="btn" type="button" ${groupMessages.length === 0 ? "disabled" : ""}>${tHtml("导出")}</button>
+                  <button id="group-clear-msgs-btn" class="btn" type="button" ${groupMessages.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
+                `
+            }
+          </div>
+        </div>
+      `
+          : ""
+      }
+    </div>
+  `;
+
+  /* GEN-9 — team-room bar: Hive presents itself as the coordinator that
+     splits the work according to the group's workflow mode, and every
+     member is shown with its identity colour and a live status derived
+     from the group's real message states (busy / needs-auth / error /
+     done / waiting). Presentation only — no behaviour changes. */
+  const teamCoordText = t("协调员 Hive：全体成员并行作答，各自给出结果");
+  const teamBarHtml = `
+    <div class="hive-team-bar">
+      <div class="hive-team-coord">
+        <span class="hive-team-coord-badge">Hive</span>
+        <span class="hive-team-coord-text">${escapeHtml(teamCoordText)}</span>
+      </div>
+      <div class="hive-team-members">
+        ${memberEntries
+          .map((m) => {
+            const memberMsgs = groupMessages.filter(
+              (msg) => msg.sender && sameAccountKey(msg.sender, m.key)
+            );
+            const lastMsg = memberMsgs[memberMsgs.length - 1];
+            const st = m.isNeedsAuth
+              ? { cls: "auth", label: t("需重新登录") }
+              : m.isBusy
+                ? { cls: "busy", label: t("正在工作") }
+                : m.loggedOut
+                  ? { cls: "offline", label: t("未登录") }
+                  : lastMsg?.status === "error"
+                    ? { cls: "error", label: t("发送受阻") }
+                    : lastMsg?.status === "done"
+                      ? { cls: "done", label: t("已回复") }
+                      : { cls: "waiting", label: t("等待中") };
+            return `<span class="hive-team-member st-${st.cls}" style="${hiveIdcStyle(m.acc ?? { uuid: m.key.uuid })}"><span class="hive-team-dot"></span><span class="hive-team-name">${escapeHtml(m.alias)}</span><span class="hive-team-status">${escapeHtml(st.label)}</span></span>`;
+          })
+          .join("")}
+      </div>
+    </div>
+  `;
+
+  // GEN-26 (audit K3): on mobile the coordinator card + member pill
+  // rail collapse into ONE quiet sub-header line — a "Paralel" chip
+  // and the member statuses as plain text ("Gold menunggu · Xiaodou
+  // menunggu · contoh belum login"). The full member rail and every
+  // action live in the ••• drawer, where they already were; nothing
+  // above the first message duplicates anything anymore. Desktop
+  // keeps the team bar.
+  const teamLineHtml = `
+    <div class="hive-team-line">
+      <span class="hive-team-mode">${tHtml("并行")}</span>
+      <span class="hive-team-line-text">${memberEntries
+        .map((m) => {
+          const memberMsgs = groupMessages.filter(
+            (msg) => msg.sender && sameAccountKey(msg.sender, m.key)
+          );
+          const lastMsg = memberMsgs[memberMsgs.length - 1];
+          const label = m.isNeedsAuth
+            ? t("需重新登录")
+            : m.isBusy
+              ? t("正在工作")
+              : m.loggedOut
+                ? t("未登录")
+                : lastMsg?.status === "error"
+                  ? t("发送受阻")
+                  : lastMsg?.status === "done"
+                    ? t("已回复")
+                    : t("等待中");
+          return `${escapeHtml(m.alias)} ${escapeHtml(label)}`;
+        })
+        .join(" · ")}</span>
+    </div>
+  `;
+
+  // GEN-10.1: on mobile an open group search replaces the header row in
+  // place (same treatment as the direct chat); desktop keeps the bar
+  // below its header.
+  const groupSearchBarHtml = groupSearchOpen
+    ? `<div class="chat-search-bar${isMobile ? " hive-hdr2-search" : ""}">
+        <input id="group-search-input" class="chat-search-input" placeholder="${tHtml("搜索当前群聊消息内容或成员名称…")}" value="${escapeHtml(groupSearchQuery)}" />
+        ${groupQ ? `<span class="chat-search-count">${tHtml("匹配 {0} / {1}", visibleGroupMessages.length, groupMessages.length)}</span>` : ""}
+        <button id="group-search-clear-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
+      </div>`
+    : "";
+
+  return `
+    <main class="group-chat-stage hive-chat-tg">
+      ${isMobile ? (groupSearchOpen ? groupSearchBarHtml : mobileHeaderHtml) : desktopHeaderHtml}
+      ${isMobile ? teamLineHtml : teamBarHtml}
+      ${isMobile ? "" : groupSearchBarHtml}
+      <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
+      <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
+        ${
+          !isMobile
+            ? `
+          <div class="wx-composer-toolbar">
+            <div class="wx-toolbar-left">
+              <div class="workflow-mode-group compact">
+                <span class="workflow-mode-btn active hive-mode-static">${tHtml("并行")}</span>
+              </div>
+              <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定接收成员（输入 @ 也可快捷点名）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
+            </div>
+            <div class="wx-toolbar-right">
+              ${
+                newTopicConfirmGroupId === activeGroup.id
+                  ? `<div class="new-topic-confirm compact">
+                      <button id="group-new-topic-keep-btn" class="btn primary" type="button">${tHtml("保留上下文")}</button>
+                      <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全清空")}</button>
+                      <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+                    </div>`
+                  : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录并让网页成员新开对话")}">${tHtml("新话题")}</button>
+                     ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("沉淀最近一轮结论至共享上下文")}">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}`
+              }
+            </div>
+          </div>
+          ${
+            groupTargetPopoverOpen
+              ? `<div class="wx-target-popover">
+                  <div class="wx-target-popover-head">
+                    <span>${escapeHtml(targetHint)}</span>
+                    <button id="wx-target-popover-close" class="wx-drawer-close" type="button">×</button>
+                  </div>
+                  <div class="group-target-chips grouped">
+                    <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
+                    ${desktopTargetChipsHtml}
+                  </div>
+                </div>`
+              : ""
+          }
+          `
+            : `
+        ${groupTargetPopoverOpen ? `
+        <div class="wx-target-popover hive-target-popover">
+          <div class="wx-target-popover-head">
+            <span>${escapeHtml(targetHint)}</span>
+            <button id="group-target-popover-close" class="wx-drawer-close" type="button">×</button>
+          </div>
+        <div class="group-target-chips grouped">
+          <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
+          ${targetCategories
+            .map((cat) => {
+              const allCatSelected =
+                cat.items.length > 0 &&
+                cat.items.every((m) => selectedTargets.some((t) => sameAccountKey(t, m.key)));
+              const isAutoActive = selectedAutoIds.includes(cat.id);
+              const autoBtnHtml =
+                cat.items.length >= 2
+                  ? `<button
+                      class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}"
+                      data-group-target-auto="${escapeHtml(cat.id)}"
+                      title="${tHtml("{0} 按剩余额度自动轮换选号（与该类具体 @ 互斥）", escapeHtml(cat.label))}"
+                      type="button"
+                    >${tHtml("自动")}</button>`
+                  : "";
+              return `
+                <div class="target-category-group">
+                  <button
+                    class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}"
+                    data-group-target-cat="${escapeHtml(cat.id)}"
+                    title="${tHtml("{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}"
+                    aria-label="${escapeHtml(cat.label)}"
+                    type="button"
+                  >${renderCategoryIcon(state, cat)}</button>
+                  <div class="target-category-items">
+                    ${autoBtnHtml}
+                    ${cat.items
+                      .map((m) => {
+                        const selectedIdx = selectedTargets.findIndex((t) =>
+                          sameAccountKey(t, m.key)
+                        );
+                        const activeTarget = selectedIdx >= 0;
+                        const orderPrefix = ""; // GEN-24: review-mode ordering retired with the mode
+                        return `
+                          <button
+                            class="group-target-chip ${activeTarget ? "active" : ""}"
+                            data-group-target-provider="${escapeHtml(m.key.providerId)}"
+                            data-group-target-uuid="${escapeHtml(m.key.uuid)}"
+                            type="button"
+                          >${orderPrefix}@${escapeHtml(m.alias)}</button>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+        </div>
+        ` : ""}
+        `
+        }
+        <div class="group-input-wrap">
+          <div id="group-mention-menu" class="group-mention-menu" hidden></div>
+          <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
+          <div class="group-input-row hive-composer-row">
+            ${isMobile ? `<button id="group-target-toggle-btn" class="hive-pill-btn hive-target-btn ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定接收成员（输入 @ 也可快捷点名）")}"><span class="hive-target-at">@</span><span class="hive-target-label">${escapeHtml(selectedTargetLabel)}</span></button>` : ""}
+            <div class="hive-composer-pill">
+              <button id="group-template-btn" class="hive-pill-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
+              <textarea
+                id="group-chat-input"
+                class="group-chat-input"
+                rows="${isMobilePlatform(state.platform) ? 1 : 2}"
+                maxlength="4000"
+                placeholder="${isMobilePlatform(state.platform) ? t("给群聊发消息…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
+              >${escapeHtml(draftVal)}</textarea>
+            </div>
+            <button id="group-send-btn" class="hive-send-round" type="button" title="${tHtml("发送")}" aria-label="${tHtml("发送")}" ${groupSending ? "disabled" : ""}>${ICON_SEND_UP}</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+/* ---------- GEN-24.1: render error containment ----------
+   One throw inside a surface renderer must never blank the app
+   (gen-24 could open to an empty #app when a renderer met a data
+   shape it did not expect). Every tab/stage renderer runs through
+   hiveSafeSurface: on a throw it records the error (localStorage,
+   newest 20, for later surfacing) and paints a minimal fallback in
+   that surface's place, leaving the shell — and every other tab —
+   alive. render() additionally guards its paint section so a throw
+   escaping the per-surface wraps still lands a minimal shell. */
+const HIVE_RENDER_ERROR_KEY = "hive.render-errors.v1";
+
+function hiveRecordRenderError(surface: string, err: unknown): void {
+  try {
+    console.error(`[hive] render failed (${surface}):`, err);
+  } catch {
+    /* console unavailable */
+  }
+  try {
+    let list: Array<{ surface: string; message: string; at: number }> = [];
+    try {
+      const parsed: unknown = JSON.parse(
+        localStorage.getItem(HIVE_RENDER_ERROR_KEY) ?? "[]"
+      );
+      if (Array.isArray(parsed)) {
+        list = parsed as Array<{ surface: string; message: string; at: number }>;
+      }
+    } catch {
+      list = [];
+    }
+    list.push({
+      surface,
+      message: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+      at: Date.now(),
+    });
+    if (list.length > 20) list = list.slice(list.length - 20);
+    localStorage.setItem(HIVE_RENDER_ERROR_KEY, JSON.stringify(list));
+  } catch {
+    /* storage unavailable: the fallback UI still paints */
+  }
+}
+
+function hiveSurfaceFallbackHtml(surface: string): string {
+  return `
+    <div class="hive-render-fallback" data-hive-render-fallback="${escapeHtml(surface)}">
+      <div class="hive-render-fallback-title">${tHtml("页面区域加载失败")}</div>
+      <div class="hive-render-fallback-desc">${tHtml("已记录错误。可切换标签，或重新打开应用。")}</div>
+    </div>
+  `;
+}
+
+function hiveSafeSurface(
+  surface: string,
+  fn: () => string,
+  fallbackHtml?: string
+): string {
+  try {
+    return fn();
+  } catch (err) {
+    hiveRecordRenderError(surface, err);
+    return fallbackHtml ?? hiveSurfaceFallbackHtml(surface);
+  }
+}
+
+function hiveMinimalShellHtml(state: ManagerSnapshot): string {
+  const fallback = hiveSurfaceFallbackHtml("shell");
+  if (isMobilePlatform(state.platform)) {
+    return `
+      <div class="mobile-shell mobile-im-shell wx-mobile">
+        <div class="mobile-im-body">${fallback}</div>
+        <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+          <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+            <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}</span>
+            <span class="mobile-nav-label">${tHtml("对话")}</span>
+          </button>
+          <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+            <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+            <span class="mobile-nav-label">${tHtml("账号")}</span>
+          </button>
+          <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+            <span class="mobile-nav-icon">${ICON_ME}</span>
+            <span class="mobile-nav-label">${tHtml("我")}</span>
+          </button>
+        </nav>
+      </div>
+    `;
+  }
+  return `<div class="desktop-shell wx-desktop">${fallback}</div>`;
+}
+
+/* GEN-24.1: mascot/glow motion stays frozen until the first render
+   has settled (the CSS gates the animations on body.hive-booted) —
+   first paint never pays for, or dies with, the animation stack. */
+let hiveBootMotionArmed = false;
+function hiveArmBootMotion(): void {
+  if (hiveBootMotionArmed) return;
+  hiveBootMotionArmed = true;
+  let fired = false;
+  const fire = () => {
+    if (fired) return;
+    fired = true;
+    document.body?.classList.add("hive-booted");
+  };
+  if (typeof requestAnimationFrame !== "undefined") {
+    requestAnimationFrame(() => requestAnimationFrame(fire));
+  }
+  setTimeout(fire, 1200);
+}
+
+function render(): void {
+  const root = document.querySelector<HTMLElement>("#app");
+  if (!root || !snapshot) return;
+  // GEN-25: snapshot today's remaining-quota % per account (the
+  // freshest values ride every snapshot that reaches a render).
+  hiveRecordQuotaSnapshots(snapshot);
+  saveChatMessageScrollPositions();
+
+  const focusedInput = document.activeElement;
+  const preservedInputIds = new Set([
+    "modal-alias-input",
+    "modal-proxy-input",
+    "modal-timezone-input",
+    "modal-shortcut-input",
+    "modal-group-name-input",
+    "modal-group-context-input",
+    "modal-skill-name-input",
+    "modal-skill-desc-input",
+    "modal-skill-content-input",
+    "modal-adapters-json-input",
+    "ext-agent-name-input",
+    "ext-agent-url-input",
+    "ext-agent-key-input",
+    "ext-agent-model-input",
+    "ext-agent-cmd-input",
+    "ext-agent-args-input",
+    "ext-agent-workdir-input",
+    "group-chat-input",
+    "group-search-input",
+    "cue-direct-input",
+    "direct-search-input",
+    "cue-token-input",
+    "mobile-messages-search",
+    "mobile-contact-search",
+    "desktop-search-input",
+    "custom-site-name",
+    "custom-site-short",
+    "custom-site-url",
+    "custom-site-hosts",
+    "tpl-shortcut-input",
+    "tpl-title-input",
+    "tpl-content-input",
+    "pool-name-input",
+    "pool-proxies-input",
+    "pool-timezone-input",
+    "pool-sub-url-input",
+    "pool-sub-filter-input",
+  ]);
+  const accountInputSelection =
+    (focusedInput instanceof HTMLInputElement || focusedInput instanceof HTMLTextAreaElement) &&
+    preservedInputIds.has(focusedInput.id)
+      ? {
+          id: focusedInput.id,
+          start: focusedInput.selectionStart,
+          end: focusedInput.selectionEnd,
+          direction: focusedInput.selectionDirection,
+        }
+      : null;
+
+  const provider = currentProvider(snapshot);
+  const isMobile = isMobilePlatform(snapshot.platform);
+  const isGroupsView = viewMode === "groups";
+  const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
+  const unreadTotal = totalUnreadCount();
+  // GEN-26 (audit N3): the low/used count no longer renders anywhere
+  // — one badge total for waiting items, on the Obrolan bell.
+  const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
+  const showMobileGroupStage =
+    isMobile &&
+    isGroupsView &&
+    !mobileGroupListOpen &&
+    Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
+
+  // GEN-24.1: the paint section is guarded end-to-end — per-surface
+  // wraps first, and if a throw still escapes before anything
+  // painted, a minimal shell lands instead of an empty #app.
+  // (snap: non-null capture for the surface closures below.)
+  const snap = snapshot;
+  let shellPainted = false;
+  try {
+  if (isMobile) {
+    syncDesktopNoticeAutoDismiss(snapshot);
+    if (showMobileGroupStage) {
+      pendingMobileViewDir = 0;
+      /* GEN-29 (B2): the group stage pushes in from the right on
+         entry only — re-renders while it is open must not replay. */
+      const stageHtml = hiveSafeSurface("group-stage", () => renderGroupRightStage(snap));
+      const stageFinal = hivePrevGroupStage
+        ? stageHtml
+        : stageHtml.replace('class="group-chat-stage', 'class="group-chat-stage hive-enter-push');
+      hivePrevGroupStage = true;
+      root.innerHTML = `
+        <div class="mobile-shell wx-mobile">
+          ${stageFinal}
+          ${hiveSafeSurface("toast", () => renderDesktopNoticeToast(snap), "")}
+          ${hiveSafeSurface("download-toast", () => renderDownloadToast(), "")}
+          ${hiveSafeSurface("modal", () => renderModal(snap, provider), "")}
+        </div>
+      `;
+      shellPainted = true;
+    } else {
+      const mobileBodyHtml =
+        mobileTab === "messages"
+          ? hiveSafeSurface("messages", () => renderMobileMessagesTab(snap))
+          : mobileTab === "me"
+            ? hiveSafeSurface("me", () => renderMobileMeTab(snap))
+            : hiveSafeSurface("contacts", () => renderMobileContactsTab(snap));
+      /* GEN-29 (B2): three distinct spatial moves — tab switch is a
+         pure crossfade (siblings, no travel), opening a Me subpage
+         pushes in from the right, coming back pops in from the left.
+         Push surfaces (Direct chat modal, group stage) animate via
+         their own entrance keyframes in hive.css. */
+      const mobileViewEnterClass =
+        pendingMobileViewDir !== 0
+          ? " hive-view-tab"
+          : mobileTab === "me" && hiveMePage && !hivePrevMePage
+            ? " hive-view-push"
+            : mobileTab === "me" && !hiveMePage && hivePrevMePage
+              ? " hive-view-pop"
+              : "";
+      pendingMobileViewDir = 0;
+      hivePrevMePage = hiveMePage;
+      hivePrevGroupStage = false;
+      root.innerHTML = `
+        <div class="mobile-shell mobile-im-shell wx-mobile">
+          <div class="mobile-im-body${mobileViewEnterClass}">${mobileBodyHtml}</div>
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("对话")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("账号")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>
+          ${hiveSafeSurface("toast", () => renderDesktopNoticeToast(snap), "")}
+          ${hiveSafeSurface("download-toast", () => renderDownloadToast(), "")}
+          ${hiveSafeSurface("modal", () => renderModal(snap, provider), "")}
+        </div>
+      `;
+      shellPainted = true;
+    }
+  } else {
+    syncDesktopNoticeAutoDismiss(snapshot);
+    root.innerHTML = `
+      <div class="desktop-shell wx-desktop ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : ""}">
+        ${hiveSafeSurface("rail", () => renderDesktopLeftRail(snap))}
+        ${hiveSafeSurface("middle", () => renderDesktopMiddleColumn(snap, provider))}
+        ${hiveSafeSurface("stage", () => renderDesktopStageArea(snap, provider, isGroupsView))}
+        ${hiveSafeSurface("toast", () => renderDesktopNoticeToast(snap), "")}
+        ${hiveSafeSurface("download-toast", () => renderDownloadToast(), "")}
+        ${hiveSafeSurface("modal", () => renderModal(snap, provider), "")}
+      </div>
+    `;
+    shellPainted = true;
+    applyDesktopSidebarDom(false);
+    syncDesktopLeftPaneWidthToBackend(false);
+  }
+  } catch (err) {
+    hiveRecordRenderError("shell", err);
+    if (!shellPainted) {
+      try {
+        root.innerHTML = hiveMinimalShellHtml(snap);
+      } catch {
+        /* even the minimal shell failed: leave the current frame */
+      }
+    }
+  }
+
+  try {
+    bindEvents(snapshot, provider);
+  } catch (err) {
+    hiveRecordRenderError("bind", err);
+  }
+  try {
+  // GEN-10: keep an open "Perlu kamu" room live across snapshot updates
+  // (the overlay lives outside #app, so it survives this re-render).
+  hiveNeedsDraw();
+  // GEN-24: re-arm the motion observer for the fresh DOM (bee
+  // animations pause while off-screen — see the addons block).
+  hiveInitBeeMotion();
+  if (accountInputSelection) {
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      `#${accountInputSelection.id}`
+    );
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(
+      accountInputSelection.start,
+      accountInputSelection.end,
+      accountInputSelection.direction ?? undefined
+    );
+  }
+  restoreChatMessageScrollPositions();
+  shouldAnimateModal = false;
+  if (
+    activeQuotaHoverKey &&
+    snapshot &&
+    !isMobilePlatform(snapshot.platform) &&
+    modal.kind === "none"
+  ) {
+    const colonIdx = activeQuotaHoverKey.indexOf(":");
+    const hoverPid = colonIdx > 0 ? activeQuotaHoverKey.slice(0, colonIdx) : "";
+    const hoverUuid = colonIdx > 0 ? activeQuotaHoverKey.slice(colonIdx + 1) : "";
+    const hoveredStrip = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-quota-hover-provider][data-quota-hover-uuid]")
+    ).find(
+      (el) => el.dataset.quotaHoverProvider === hoverPid && el.dataset.quotaHoverUuid === hoverUuid
+    );
+    if (hoveredStrip) {
+      showQuotaHoverPopover(hoveredStrip, true);
+    } else {
+      hideQuotaHoverPopover();
+    }
+  } else if (activeQuotaHoverKey) {
+    hideQuotaHoverPopover();
+  }
+  } catch (err) {
+    hiveRecordRenderError("post-render", err);
+  }
+  hiveArmBootMotion();
+}
+
+function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  const openSyncModal = async () => {
+    if (modal.kind !== "none") return;
+    let savedRelay = "";
+    try {
+      savedRelay = localStorage.getItem("maam_sync_relay_url") || "";
+    } catch {
+    }
+    await setModal({
+      kind: "sync",
+      tab: "lan",
+      includeProxy: false,
+      selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
+      accountPickerExpanded: false,
+      relayEnabled: false,
+      relayUrlDraft: savedRelay || snapshot?.officialRelayUrl || "",
+      lanSharePassDraft: "",
+      lanShareInfo: null,
+      lanPullAddrDraft: "",
+      lanPullPassDraft: "",
+      cloudProvider: state.settings.webdav?.provider ?? "webdav",
+      webdavUrlDraft: state.settings.webdav?.url ?? "",
+      webdavUserDraft: state.settings.webdav?.username ?? "",
+      webdavPassDraft: state.settings.webdav?.password ?? "",
+      webdavFilenameDraft: state.settings.webdav?.filename || "maam-sync.maam",
+      cloudAuthHeaderDraft: state.settings.webdav?.authHeaderName ?? "",
+      cloudAuthTokenDraft: state.settings.webdav?.authToken ?? "",
+      cloudGistIdDraft: state.settings.webdav?.gistId ?? "",
+      cloudSlotIdDraft: state.settings.webdav?.slotId || "default",
+      webdavSyncPassDraft: state.settings.webdav?.syncPassphrase ?? "",
+      webdavAutoEnabled: Boolean(state.settings.webdav?.autoSyncEnabled),
+      webdavAutoPullStartup: state.settings.webdav?.autoPullOnStartup ?? true,
+      cloudAutoPushOnAuth: state.settings.webdav?.autoPushOnAuth ?? true,
+      cloudAutoPullOnResume: state.settings.webdav?.autoPullOnResume ?? true,
+      webdavAutoIntervalMins: state.settings.webdav?.autoPushIntervalMins ?? 15,
+      webdavAutoIncludeProxy: Boolean(state.settings.webdav?.autoIncludeProxy),
+      cloudConfigQr: null,
+      cloudConfigImportDraft: "",
+      webdavHint: undefined,
+      fileExportPassDraft: "",
+      fileExportResult: null,
+      fileImportJsonDraft: "",
+      fileImportPassDraft: "",
+      importSummary: null,
+    });
+  };
+
+  const openAddModalForProvider = async (targetPid: ProviderId) => {
+    await setModal({
+      kind: "add",
+      providerId: targetPid,
+      draft: "",
+      proxyDraft: "",
+      proxyViaRelayDraft: false,
+      proxyPoolIdDraft: "",
+      proxyPoolNodeIdDraft: "",
+      timezoneDraft: "",
+      cookieDraft: "",
+    });
+  };
+
+  const openAccountSession = async (targetPid: ProviderId, uuid: string) => {
+    if (modal.kind !== "none" || state.conflicts.length > 0) return;
+    clearUnreadForTarget(unreadKeyForAccount(targetPid, uuid));
+    directTopicsOpen = false;
+    if (
+      viewMode === "provider" &&
+      !state.activeGroupId &&
+      state.activeAccount?.providerId === targetPid &&
+      state.activeAccount?.uuid === uuid &&
+      !isMobilePlatform(state.platform)
+    ) {
+      rerenderPreservingScroll();
+      return;
+    }
+    const targetAccount = state.accounts.find(
+      (a) => a.providerId === targetPid && a.uuid === uuid
+    );
+    const alreadyWarm = state.warmAccounts.some(
+      (k) => k.providerId === targetPid && k.uuid === uuid
+    );
+    if (usesNativeDirectStage(targetAccount)) {
+      cueStageError = "";
+    }
+    const ok = await callCommand(
+      "switch_account",
+      { providerId: targetPid, uuid },
+      alreadyWarm || usesNativeDirectStage(targetAccount) || usesRelayDirectStage(targetAccount, state)
+        ? null
+        : { providerId: targetPid, uuid }
+    );
+    if (ok && isMobilePlatform(state.platform)) {
+      const refreshed = snapshot?.accounts.find(
+        (a) => a.providerId === targetPid && a.uuid === uuid
+      );
+      if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, state)) {
+        await setModal({ kind: "cue-auth", providerId: targetPid, uuid });
+      }
+    }
+  };
+
+  const openExternalDirectSession = async (ext: ExternalAgentRecord) => {
+    const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+    clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
+    directTopicsOpen = false;
+    cueStageError = "";
+    viewMode = "provider";
+    const ok = await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
+    if (ok) {
+      await setModal({ kind: "cue-auth", providerId: pid, uuid: ext.id });
+    }
+  };
+
+  document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.mobileTab as MobileTab | undefined;
+      if (!next) return;
+      /* GEN-29 (B4): re-tapping the active tab scrolls its list to
+         the top (Telegram/WA pattern) instead of doing nothing. */
+      if (mobileTab === next) {
+        document
+          .querySelector<HTMLElement>(".mobile-im-scroll")
+          ?.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      if (next !== "me") hiveMePage = null;
+      const tabOrder: MobileTab[] = ["messages", "contacts", "me"];
+      pendingMobileViewDir = Math.sign(tabOrder.indexOf(next) - tabOrder.indexOf(mobileTab));
+      mobileTab = next;
+      mobileQuickMenuOpen = false;
+      mobileGroupToolsOpen = false;
+      mobileGroupListOpen = true;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-toggle-qq-group]").forEach((head) => {
+    head.addEventListener("click", () => {
+      const groupKey = head.dataset.toggleQqGroup;
+      if (!groupKey) return;
+      if (mobileCollapsedGroups.has(groupKey)) {
+        mobileCollapsedGroups.delete(groupKey);
+      } else {
+        mobileCollapsedGroups.add(groupKey);
+      }
+      saveCollapsedMobileGroups();
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    mobileQuickMenuOpen = !mobileQuickMenuOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#mobile-quick-backdrop")?.addEventListener("click", () => {
+    mobileQuickMenuOpen = false;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-quick-add-provider]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const targetPid = btn.dataset.quickAddProvider as ProviderId | undefined;
+      mobileQuickMenuOpen = false;
+      if (!targetPid) return;
+      await openAddModalForProvider(targetPid);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-quick-action]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const action = btn.dataset.quickAction;
+      mobileQuickMenuOpen = false;
+      if (action === "create-group") {
+        await openCreateGroupModal(state);
+      } else if (action === "custom-provider") {
+        // GEN-20: same custom-site flow the desktop + menu opens
+        // (preset picker + custom URL modal) — no parallel flow.
+        await setModal({
+          kind: "custom-provider",
+          nameDraft: "",
+          shortNameDraft: "",
+          entryUrlDraft: "",
+          allowedHostsDraft: "",
+        });
+      } else if (action === "external") {
+        await openExternalAgentsModal();
+      } else if (action === "sync") {
+        await openSyncModal();
+      } else if (action === "hive-media") {
+        render();
+        openHivePanel("media");
+      } else if (action === "hive-avatars") {
+        render();
+        openHivePanel("avatars");
+      }
+    });
+  });
+
+  const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
+  mobileMsgSearchInput?.addEventListener("input", () => {
+    mobileMessagesQuery = mobileMsgSearchInput.value;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#mobile-messages-search-clear")?.addEventListener("click", () => {
+    mobileMessagesQuery = "";
+    rerenderPreservingScroll();
+  });
+
+  const mobileSearchInput = document.querySelector<HTMLInputElement>("#mobile-contact-search");
+  mobileSearchInput?.addEventListener("input", () => {
+    mobileContactQuery = mobileSearchInput.value;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#mobile-contact-search-clear")?.addEventListener("click", () => {
+    mobileContactQuery = "";
+    rerenderPreservingScroll();
+  });
+
+  // gen8-B9: Me hub navigation + Hive panel openers.
+  document.querySelectorAll<HTMLElement>("[data-me-page]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      hiveMePage = btn.dataset.mePage ?? null;
+      rerenderPreservingScroll();
+    });
+  });
+  document.querySelector("[data-me-back]")?.addEventListener("click", () => {
+    hiveMePage = null;
+    rerenderPreservingScroll();
+  });
+  document.querySelectorAll<HTMLElement>("[data-hive-panel]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      // GEN-26: the Perlu kamu line now lives INSIDE the Obrolan
+      // strip (a [data-mobile-tab] door) — opening the room must not
+      // also trigger the strip's tab switch.
+      ev.stopPropagation();
+      openHivePanel(btn.dataset.hivePanel as HivePanelTab);
+    });
+  });
+  const hiveLangSelect = document.querySelector<HTMLSelectElement>("#hive-lang-select");
+  hiveLangSelect?.addEventListener("change", () => {
+    const value = hiveLangSelect.value;
+    if (value !== "zh-CN" && value !== "en" && value !== "id") return;
+    setLanguage(value);
+    void syncNativeLanguage();
+    rerenderPreservingScroll();
+  });
+  document.querySelectorAll<HTMLElement>("[data-zoom-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pct = Number(btn.dataset.zoomPreset);
+      if (!Number.isFinite(pct)) return;
+      const st = state.settings;
+      void callCommand("update_app_settings", {
+        minimizeToTray: st.minimizeToTray,
+        globalShortcut: st.globalShortcut ?? "",
+        autoApprove: st.autoApprove,
+        isolateSameProxyKeepAlive: st.isolateSameProxyKeepAlive,
+        silentSyncIntervalMins: st.silentSyncIntervalMins,
+        enableProtocolTransport: st.enableProtocolTransport ?? true,
+        uiZoomPercent: clampUiZoomPercent(pct),
+        replyNotificationEnabled: st.replyNotificationEnabled ?? true,
+        replySoundEnabled: st.replySoundEnabled ?? true,
+        replySoundPreset: resolveReplySoundPreset(st.replySoundPreset).id,
+        replySoundVolume: st.replySoundVolume ?? 85,
+        replySoundCustomName: st.replySoundCustomName ?? null,
+        replySoundCustomDataUrl: st.replySoundCustomDataUrl ?? null,
+        clearReplySoundCustom: false,
+        notifyOnlyWhenBackground: Boolean(st.notifyOnlyWhenBackground),
+      });
+    });
+  });
+  const hiveNtfToggle = document.querySelector<HTMLInputElement>("#hive-ntf-toggle");
+  hiveNtfToggle?.addEventListener("change", () => {
+    try {
+      localStorage.setItem("v11.ntf", hiveNtfToggle.checked ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  });
+
+  // gen10.1: hub settings controls apply immediately through the same
+  // update_app_settings command + payload the old settings modal's Save
+  // button used — identical storage keys, no settings reset. The base
+  // payload mirrors the established data-zoom-preset handler above.
+  const hiveApplySettings = (patch: Record<string, unknown>) => {
+    const st = state.settings;
+    hiveSettingsError = null;
+    void callCommand("update_app_settings", {
+      minimizeToTray: st.minimizeToTray,
+      globalShortcut: st.globalShortcut ?? "",
+      autoApprove: st.autoApprove,
+      isolateSameProxyKeepAlive: st.isolateSameProxyKeepAlive,
+      silentSyncIntervalMins: st.silentSyncIntervalMins,
+      enableProtocolTransport: st.enableProtocolTransport ?? true,
+      uiZoomPercent: clampUiZoomPercent(st.uiZoomPercent),
+      replyNotificationEnabled: st.replyNotificationEnabled ?? true,
+      replySoundEnabled: st.replySoundEnabled ?? true,
+      replySoundPreset: resolveReplySoundPreset(st.replySoundPreset).id,
+      replySoundVolume: Math.max(10, Math.min(100, st.replySoundVolume ?? 85)),
+      replySoundCustomName: st.replySoundCustomName ?? null,
+      replySoundCustomDataUrl: st.replySoundCustomDataUrl ?? null,
+      clearReplySoundCustom: false,
+      notifyOnlyWhenBackground: Boolean(st.notifyOnlyWhenBackground),
+      webWatchFinishedEnabled: st.webWatchFinishedEnabled ?? true,
+      webWatchApprovalEnabled: st.webWatchApprovalEnabled ?? true,
+      openLinksInCustomTab: st.openLinksInCustomTab ?? false,
+      ...patch,
+    });
+  };
+  const hiveBindSwitch = (id: string, apply: (checked: boolean) => void) => {
+    const el = document.querySelector<HTMLInputElement>(id);
+    el?.addEventListener("change", () => apply(el.checked));
+  };
+  hiveBindSwitch("#hive-set-notify-toggle", (checked) =>
+    hiveApplySettings({ replyNotificationEnabled: checked }),
+  );
+  hiveBindSwitch("#hive-set-sound-toggle", (checked) => {
+    if (checked) ensureNotifyAudioContext();
+    hiveApplySettings({ replySoundEnabled: checked });
+  });
+  hiveBindSwitch("#hive-set-bgonly-toggle", (checked) =>
+    hiveApplySettings({ notifyOnlyWhenBackground: checked }),
+  );
+  hiveBindSwitch("#hive-set-webwatch-finished-toggle", (checked) =>
+    hiveApplySettings({ webWatchFinishedEnabled: checked }),
+  );
+  hiveBindSwitch("#hive-set-webwatch-approval-toggle", (checked) =>
+    hiveApplySettings({ webWatchApprovalEnabled: checked }),
+  );
+  hiveBindSwitch("#hive-set-customtab-toggle", (checked) =>
+    hiveApplySettings({ openLinksInCustomTab: checked }),
+  );
+  hiveBindSwitch("#hive-set-auto-approve", (checked) =>
+    hiveApplySettings({ autoApprove: checked }),
+  );
+  hiveBindSwitch("#hive-set-proto-transport", (checked) =>
+    hiveApplySettings({ enableProtocolTransport: checked }),
+  );
+  const hiveVolumeSlider = document.querySelector<HTMLInputElement>("#hive-set-volume");
+  hiveVolumeSlider?.addEventListener("input", () => {
+    const val = Math.max(10, Math.min(100, Number(hiveVolumeSlider.value) || 85));
+    const pctEl = document.querySelector("#hive-set-volume-pct");
+    if (pctEl) pctEl.textContent = `${val}%`;
+  });
+  hiveVolumeSlider?.addEventListener("change", () => {
+    const val = Math.max(10, Math.min(100, Number(hiveVolumeSlider.value) || 85));
+    hiveApplySettings({ replySoundVolume: val });
+  });
+  document.querySelector("#hive-set-preview-btn")?.addEventListener("click", () => {
+    const st = state.settings;
+    ensureNotifyAudioContext();
+    playReplyNotificationSound(true, {
+      volume: Math.max(10, Math.min(100, st.replySoundVolume ?? 85)),
+      preset: resolveReplySoundPreset(st.replySoundPreset).id,
+      customDataUrl: st.replySoundCustomDataUrl ?? null,
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-hive-sound-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const presetId = resolveReplySoundPreset(btn.dataset.hiveSoundPreset).id;
+      ensureNotifyAudioContext();
+      playReplyNotificationSound(true, {
+        volume: Math.max(10, Math.min(100, state.settings.replySoundVolume ?? 85)),
+        preset: presetId,
+        customDataUrl: null,
+      });
+      hiveApplySettings({
+        replySoundPreset: presetId,
+        replySoundCustomName: null,
+        replySoundCustomDataUrl: null,
+        clearReplySoundCustom: true,
+        replySoundEnabled: true,
+      });
+    });
+  });
+  document.querySelector("#hive-set-pick-sound-btn")?.addEventListener("click", () => {
+    document.querySelector<HTMLInputElement>("#hive-set-sound-file")?.click();
+  });
+  document.querySelector<HTMLInputElement>("#hive-set-sound-file")?.addEventListener("change", (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    const isAudioMime = file.type.toLowerCase().startsWith("audio/");
+    const hasAudioExt = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus)$/i.test(file.name);
+    if (!isAudioMime && !hasAudioExt) {
+      hiveSettingsError = t("请选择 MP3 / WAV / OGG / M4A 等常见音频文件");
+      rerenderPreservingScroll();
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      hiveSettingsError = t("自定义通知音文件过大，请选择 2MB 以内的音频");
+      rerenderPreservingScroll();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const b64Idx = result.indexOf(",");
+      if (!result.startsWith("data:") || b64Idx === -1) {
+        hiveSettingsError = t("读取音频文件失败，请重试");
+        rerenderPreservingScroll();
+        return;
+      }
+      let normalized = result;
+      if (!result.startsWith("data:audio/")) {
+        const ext = file.name.split(".").pop()?.toLowerCase();
+        const mime =
+          ext === "wav"
+            ? "audio/wav"
+            : ext === "ogg" || ext === "opus"
+              ? "audio/ogg"
+              : ext === "m4a"
+                ? "audio/mp4"
+                : ext === "flac"
+                  ? "audio/flac"
+                  : ext === "webm"
+                    ? "audio/webm"
+                    : "audio/mpeg";
+        normalized = `data:${mime};base64,${result.slice(b64Idx + 1)}`;
+      }
+      ensureNotifyAudioContext();
+      playReplyNotificationSound(true, {
+        volume: Math.max(10, Math.min(100, state.settings.replySoundVolume ?? 85)),
+        customDataUrl: normalized,
+      });
+      hiveApplySettings({
+        replySoundCustomName: file.name,
+        replySoundCustomDataUrl: normalized,
+        clearReplySoundCustom: false,
+        replySoundEnabled: true,
+      });
+    };
+    reader.onerror = () => {
+      hiveSettingsError = t("读取音频文件失败，请重试");
+      rerenderPreservingScroll();
+    };
+    reader.readAsDataURL(file);
+  });
+  document.querySelector("#hive-set-clear-sound-btn")?.addEventListener("click", () => {
+    hiveApplySettings({
+      replySoundCustomName: null,
+      replySoundCustomDataUrl: null,
+      clearReplySoundCustom: true,
+    });
+  });
+  document.querySelector("#hive-set-test-notify-btn")?.addEventListener("click", async () => {
+    const st = state.settings;
+    hiveSettingsError = null;
+    if (st.replySoundEnabled ?? true) {
+      ensureNotifyAudioContext();
+      playReplyNotificationSound(true, {
+        volume: Math.max(10, Math.min(100, st.replySoundVolume ?? 85)),
+        preset: resolveReplySoundPreset(st.replySoundPreset).id,
+        customDataUrl: st.replySoundCustomDataUrl ?? null,
+      });
+    }
+    try {
+      await invoke("test_reply_notification", {
+        enablePopup: st.replyNotificationEnabled ?? true,
+        enableSound: false,
+      });
+    } catch (err) {
+      hiveSettingsError = String(err);
+      rerenderPreservingScroll();
+    }
+  });
+  const hiveZoomSlider = document.querySelector<HTMLInputElement>("#hive-set-zoom-slider");
+  hiveZoomSlider?.addEventListener("input", () => {
+    const val = clampUiZoomPercent(Number(hiveZoomSlider.value));
+    const pctEl = document.querySelector("#hive-set-zoom-pct");
+    if (pctEl) pctEl.textContent = `${val}%`;
+    void applyFrontendUiZoom(val, false);
+  });
+  hiveZoomSlider?.addEventListener("change", () => {
+    hiveApplySettings({ uiZoomPercent: clampUiZoomPercent(Number(hiveZoomSlider.value)) });
+  });
+
+  document.querySelector("#mobile-goto-contacts-btn")?.addEventListener("click", () => {
+    mobileTab = "contacts";
+    render();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-mobile-ext-chat-id]").forEach((row) => {
+    row.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const eid = row.dataset.mobileExtChatId;
+      const ext = (state.externalAgents ?? []).find((e) => e.id === eid);
+      if (ext) {
+        await openExternalDirectSession(ext);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.desktopTab as DesktopTab | undefined;
+      if (!next || desktopTab === next) return;
+      desktopTab = next;
+      desktopQuickMenuOpen = false;
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-chat-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.chatFilter;
+      if (!next || chatPlatformFilter === next) return;
+      saveScrollPosition();
+      const bar = btn.closest<HTMLElement>(".wx-chat-filter-bar");
+      if (bar) lastChatFilterBarScrollLeft = bar.scrollLeft;
+      setChatPlatformFilter(next);
+      scrollOffsets["desktop:chats"] = 0;
+      scrollOffsets["mobile:messages"] = 0;
+      render();
+      restoreScrollPosition();
+    });
+  });
+
+  const desktopSearchInput = document.querySelector<HTMLInputElement>("#desktop-search-input");
+  desktopSearchInput?.addEventListener("input", () => {
+    desktopSearchQuery = desktopSearchInput.value;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#desktop-search-clear")?.addEventListener("click", () => {
+    desktopSearchQuery = "";
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#desktop-quick-plus-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    desktopQuickMenuOpen = !desktopQuickMenuOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#desktop-quick-backdrop")?.addEventListener("click", () => {
+    desktopQuickMenuOpen = false;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-quick-add]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const targetPid = btn.dataset.desktopQuickAdd as ProviderId | undefined;
+      desktopQuickMenuOpen = false;
+      if (!targetPid) return;
+      await openAddModalForProvider(targetPid);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-add-provider]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const targetPid = btn.dataset.desktopAddProvider as ProviderId | undefined;
+      if (!targetPid) return;
+      await openAddModalForProvider(targetPid);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-quick-action]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const action = btn.dataset.desktopQuickAction;
+      desktopQuickMenuOpen = false;
+      if (action === "create-group") {
+        await openCreateGroupModal(state);
+      } else if (action === "custom-provider") {
+        await setModal({
+          kind: "custom-provider",
+          nameDraft: "",
+          shortNameDraft: "",
+          entryUrlDraft: "",
+          allowedHostsDraft: "",
+        });
+      } else if (action === "external") {
+        await openExternalAgentsModal();
+      } else if (action === "proxy-pool") {
+        await openProxyPoolModal();
+      } else if (action === "sync") {
+        await openSyncModal();
+      } else if (action === "hive-needsyou") {
+        render();
+        openHivePanel("needsyou");
+      } else if (action === "hive-media") {
+        render();
+        openHivePanel("media");
+      } else if (action === "hive-avatars") {
+        render();
+        openHivePanel("avatars");
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-toggle-desktop-group]").forEach((head) => {
+    head.addEventListener("click", () => {
+      const groupKey = head.dataset.toggleDesktopGroup;
+      if (!groupKey) return;
+      toggleDesktopCollapsedGroup(groupKey);
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-pin-id]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const itemId = btn.dataset.desktopPinId;
+      if (!itemId) return;
+      toggleDesktopPin(itemId);
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-desktop-ext-id]").forEach((row) => {
+    row.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const eid = row.dataset.desktopExtId;
+      const ext = (state.externalAgents ?? []).find((e) => e.id === eid);
+      if (!ext) return;
+      const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+      clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
+      directTopicsOpen = false;
+      cueStageError = "";
+      viewMode = "provider";
+      await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
+    });
+  });
+
+  document.querySelector("#desktop-drawer-toggle-btn")?.addEventListener("click", () => {
+    void setDesktopDrawerOpen(!desktopDrawerOpen);
+  });
+
+  document.querySelector("#desktop-drawer-close-btn")?.addEventListener("click", () => {
+    void setDesktopDrawerOpen(false);
+  });
+
+  const syncDrawerIfNeeded = () => {
+    if (!desktopDrawerOpen) return;
+    const hasDrawerEl = Boolean(document.querySelector(".wx-detail-drawer"));
+    if (canShowDesktopDrawer() !== hasDrawerEl) {
+      rerenderPreservingScroll();
+    }
+  };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-toggle-desktop-pane]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const pane = btn.dataset.toggleDesktopPane;
+      if (pane === "rail") {
+        desktopSidebarLayout.railVisible = !desktopSidebarLayout.railVisible;
+      } else if (pane === "list") {
+        desktopSidebarLayout.listVisible = !desktopSidebarLayout.listVisible;
+      } else {
+        return;
+      }
+      saveDesktopSidebarLayout();
+      applyDesktopSidebarDom(true);
+      syncDesktopLeftPaneWidthToBackend(true);
+      syncDrawerIfNeeded();
+    });
+  });
+
+  const attachColResizer = (
+    el: HTMLElement | null,
+    onMove: (dx: number, startRail: number, startList: number) => void,
+    onReset: () => void
+  ) => {
+    if (!el) return;
+    el.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      onReset();
+      saveDesktopSidebarLayout();
+      applyDesktopSidebarDom(true);
+      syncDesktopLeftPaneWidthToBackend(true);
+      syncDrawerIfNeeded();
+    });
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || modal.kind !== "none") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      el.setPointerCapture(ev.pointerId);
+      el.classList.add("dragging");
+      document.body.classList.add("wx-col-resizing");
+      const startX = ev.clientX;
+      const startRail = desktopSidebarLayout.railWidth;
+      const startList = desktopSidebarLayout.listWidth;
+      const handleMove = (mv: PointerEvent) => {
+        onMove(mv.clientX - startX, startRail, startList);
+        applyDesktopSidebarDom(false);
+        syncDesktopLeftPaneWidthToBackend(false);
+      };
+      const handleUp = () => {
+        el.classList.remove("dragging");
+        document.body.classList.remove("wx-col-resizing");
+        el.removeEventListener("pointermove", handleMove);
+        el.removeEventListener("pointerup", handleUp);
+        el.removeEventListener("pointercancel", handleUp);
+        saveDesktopSidebarLayout();
+        applyDesktopSidebarDom(false);
+        syncDesktopLeftPaneWidthToBackend(true);
+        syncDrawerIfNeeded();
+      };
+      el.addEventListener("pointermove", handleMove);
+      el.addEventListener("pointerup", handleUp);
+      el.addEventListener("pointercancel", handleUp);
+    });
+  };
+
+  attachColResizer(
+    document.querySelector<HTMLElement>("#wx-rail-resizer"),
+    (dx, startRail) => {
+      const raw = startRail + dx;
+      if (raw < DESKTOP_RAIL_COLLAPSE_THRESHOLD) {
+        desktopSidebarLayout.railVisible = false;
+      } else {
+        desktopSidebarLayout.railVisible = true;
+        desktopSidebarLayout.railWidth = Math.max(
+          DESKTOP_RAIL_MIN_W,
+          Math.min(DESKTOP_RAIL_MAX_W, Math.round(raw))
+        );
+      }
+    },
+    () => {
+      desktopSidebarLayout.railVisible = true;
+      desktopSidebarLayout.railWidth = DESKTOP_RAIL_DEFAULT_W;
+    }
+  );
+
+  attachColResizer(
+    document.querySelector<HTMLElement>("#wx-list-resizer"),
+    (dx, _startRail, startList) => {
+      const raw = startList + dx;
+      if (raw < DESKTOP_LIST_COLLAPSE_THRESHOLD) {
+        desktopSidebarLayout.listVisible = false;
+      } else {
+        desktopSidebarLayout.listVisible = true;
+        desktopSidebarLayout.listWidth = Math.max(
+          DESKTOP_LIST_MIN_W,
+          Math.min(DESKTOP_LIST_MAX_W, Math.round(raw))
+        );
+      }
+    },
+    () => {
+      desktopSidebarLayout.listVisible = true;
+      desktopSidebarLayout.listWidth = DESKTOP_LIST_DEFAULT_W;
+    }
+  );
+
+  document.querySelector("#drawer-group-edit-btn")?.addEventListener("click", async () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g) await openEditGroupModal(g);
+  });
+
+  document.querySelector("#drawer-group-edit-add-btn")?.addEventListener("click", async () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g) await openEditGroupModal(g);
+  });
+
+  document.querySelector("#drawer-group-knowledge-btn")?.addEventListener("click", async () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g) await openGroupKnowledgeModal(g);
+  });
+
+  document.querySelector("#drawer-group-export-btn")?.addEventListener("click", () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g && g.messages.length > 0) {
+      void exportConversationMarkdown(`${g.name}.md`, t("群聊：{0}", g.name), g.messages);
+    }
+  });
+
+  document.querySelector("#drawer-group-clear-btn")?.addEventListener("click", async () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g) await callCommand("clear_group_messages", { groupId: g.id });
+  });
+
+  document.querySelector("#drawer-group-delete-btn")?.addEventListener("click", async () => {
+    const g =
+      state.groupChats.find((x) => x.id === state.activeGroupId) ??
+      state.groupChats[0];
+    if (g) await setModal({ kind: "delete-group", group: g });
+  });
+
+  document.querySelector("#drawer-ext-edit-btn")?.addEventListener("click", async () => {
+    const ext = findExternalAgent(state, state.activeAccount);
+    if (ext) await openExternalAgentsModal(ext);
+  });
+
+  document.querySelector("#wx-group-target-popover-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    groupTargetPopoverOpen = !groupTargetPopoverOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#wx-target-popover-close")?.addEventListener("click", () => {
+    groupTargetPopoverOpen = false;
+    rerenderPreservingScroll();
+  });
+
+  // GEN-23 (audit T5): mobile target picker — the composer-row toggle
+  // and the popover's own close button share the desktop state.
+  document.querySelector("#group-target-toggle-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    groupTargetPopoverOpen = !groupTargetPopoverOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#group-target-popover-close")?.addEventListener("click", () => {
+    groupTargetPopoverOpen = false;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#community-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "none") return;
+    void openCommunityModal(false);
+  });
+
+  document.querySelector("#update-community-btn")?.addEventListener("click", () => {
+    void openCommunityModal(false);
+  });
+
+  document.querySelector("#community-refresh-btn")?.addEventListener("click", () => {
+    if (modal.kind === "community" && !modal.loading) {
+      void openCommunityModal(true);
+    }
+  });
+
+  document.querySelector("#community-copy-wechat-btn")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const wechatId = btn.dataset.copyWechat ?? "";
+    void copyTextWithFlash(wechatId, btn, t("已复制群号"));
+  });
+
+  document.querySelector("#community-copy-telegram-btn")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const telegramUrl = btn.dataset.copyTelegram ?? "";
+    void copyTextWithFlash(telegramUrl, btn, t("已复制链接"));
+  });
+
+  document.querySelector("#community-open-telegram-btn")?.addEventListener("click", async (ev) => {
+    const url = (ev.currentTarget as HTMLButtonElement).dataset.telegramUrl;
+    if (!url) return;
+    await invoke("open_external_url", { url }).catch(() => {});
+  });
+
+  document.querySelector("#community-open-github-btn")?.addEventListener("click", async (ev) => {
+    const url = (ev.currentTarget as HTMLButtonElement).dataset.githubUrl;
+    if (!url) return;
+    await invoke("open_external_url", { url }).catch(() => {});
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-wx-drag]").forEach((el) => {
+    el.addEventListener("mousedown", (ev) => {
+      if (isMobilePlatform(state.platform) || ev.button !== 0 || modal.kind !== "none") return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "button, a, input, textarea, select, [role='button'], [role='menu'], .wx-search-box, .wx-mode-seg, .wx-pane-toggle-group, .wx-col-resizer"
+        )
+      ) {
+        return;
+      }
+      if (ev.detail === 2) {
+        void invoke("window_control", { action: "toggle_maximize" }).catch(() => {});
+      } else {
+        void invoke("window_control", { action: "start_dragging" }).catch(() => {});
+      }
+    });
+  });
+
+  document.querySelector("#win-minimize-btn")?.addEventListener("click", () => {
+    void invoke("window_control", { action: "minimize" }).catch(() => {});
+  });
+  document.querySelector("#win-maximize-btn")?.addEventListener("click", () => {
+    void invoke("window_control", { action: "toggle_maximize" }).catch(() => {});
+  });
+  document.querySelector("#win-close-btn")?.addEventListener("click", () => {
+    void invoke("window_control", { action: "close" }).catch(() => {});
+  });
+
+  document.querySelector("#group-chat-rail-btn")?.addEventListener("click", async () => {
+    if (viewMode === "groups") {
+      if (isMobilePlatform(state.platform) && !mobileGroupListOpen) {
+        mobileGroupListOpen = true;
+        render();
+      }
+      return;
+    }
+    if (modal.kind !== "none") {
+      await setModal({ kind: "none" });
+    }
+    viewMode = "groups";
+    mobileGroupListOpen = isMobilePlatform(state.platform) && !state.activeGroupId;
+    const targetId = state.activeGroupId ?? state.groupChats[0]?.id ?? null;
+    await callCommand("select_group_chat", { groupId: targetId });
+  });
+
+  document.querySelector("#mobile-group-back-btn")?.addEventListener("click", () => {
+    mobileGroupToolsOpen = false;
+    mobileGroupListOpen = true;
+    render();
+  });
+
+  document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
+    mobileGroupToolsOpen = !mobileGroupToolsOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const nextId = btn.dataset.provider as ProviderId;
+      if (!nextId || (viewMode === "provider" && nextId === state.selectedProviderId)) return;
+      if (modal.kind !== "none") {
+        await setModal({ kind: "none" });
+      }
+      viewMode = "provider";
+      await callCommand("select_provider", { providerId: nextId });
+    });
+  });
+
+  const handleOpenCreateGroup = async (ev: Event) => {
+    ev.stopPropagation();
+    await openCreateGroupModal(state);
+  };
+  document.querySelector("#create-group-btn")?.addEventListener("click", handleOpenCreateGroup);
+  document.querySelector("#stage-create-group-btn")?.addEventListener("click", handleOpenCreateGroup);
+
+  const handleOpenExternalAgents = async (ev: Event) => {
+    ev.stopPropagation();
+    await openExternalAgentsModal();
+  };
+  document
+    .querySelector("#manage-external-agents-btn")
+    ?.addEventListener("click", handleOpenExternalAgents);
+  document
+    .querySelector("#open-external-agents-from-group-btn")
+    ?.addEventListener("click", handleOpenExternalAgents);
+
+  document.querySelectorAll<HTMLElement>("[data-open-ext-agent-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const eid = btn.dataset.openExtAgentId;
+      const ext = (state.externalAgents ?? []).find((a) => a.id === eid);
+      if (ext) {
+        await openExternalAgentsModal(ext);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-edit-group-id]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const gid = btn.dataset.editGroupId;
+      const g = state.groupChats.find((x) => x.id === gid);
+      if (g) {
+        await openEditGroupModal(g);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-delete-group-id]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const gid = btn.dataset.deleteGroupId;
+      const g = state.groupChats.find((x) => x.id === gid);
+      if (g) {
+        await setModal({ kind: "delete-group", group: g });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
+    row.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const gid = row.dataset.selectGroupId;
+      if (!gid) return;
+      clearUnreadForTarget(unreadKeyForGroup(gid));
+      if (isMobilePlatform(state.platform)) {
+        viewMode = "groups";
+        mobileQuickMenuOpen = false;
+      }
+      mobileGroupListOpen = false;
+      if (gid === state.activeGroupId) {
+        render();
+        return;
+      }
+      forceChatScrollBottomKeys.add(`group:${gid}`);
+      await callCommand("select_group_chat", { groupId: gid });
+    });
+  });
+
+  document.querySelector("#group-knowledge-btn")?.addEventListener("click", async () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (activeGroup) {
+      await openGroupKnowledgeModal(activeGroup);
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-pin-msg-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "none" || !state.activeGroupId) return;
+      const msgId = btn.dataset.pinMsgId;
+      const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
+      const msg = activeGroup?.messages.find((m) => m.id === msgId);
+      if (!msg || !msg.content.trim()) return;
+      const prefix =
+        msg.role === "user"
+          ? t("[用户]")
+          : `[${resolveGroupMessageSenderName(state, msg)}]`;
+      await callCommand("append_group_shared_context", {
+        groupId: state.activeGroupId,
+        snippet: `${prefix}: ${msg.content.trim()}`,
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-retry-msg-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "none" || !state.activeGroupId) return;
+      const msgId = btn.dataset.retryMsgId;
+      if (!msgId) return;
+      await callCommand("retry_group_message", {
+        groupId: state.activeGroupId,
+        msgId,
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-sync-msg-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "none" || !state.activeGroupId || busy) return;
+      const msgId = btn.dataset.syncMsgId;
+      if (!msgId || syncingMsgIds.has(msgId)) return;
+      syncingMsgIds.add(msgId);
+      rerenderPreservingScroll();
+      try {
+        await callCommand("sync_group_message_reply", {
+          groupId: state.activeGroupId,
+          msgId,
+        });
+      } finally {
+        syncingMsgIds.delete(msgId);
+        rerenderPreservingScroll();
+      }
+    });
+  });
+
+  document.querySelector("#group-edit-members-btn")?.addEventListener("click", async () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (activeGroup) {
+      await openEditGroupModal(activeGroup);
+    }
+  });
+
+  document.querySelector("#group-clear-msgs-btn")?.addEventListener("click", async () => {
+    if (!state.activeGroupId) return;
+    await callCommand("clear_group_messages", { groupId: state.activeGroupId });
+  });
+
+  document.querySelector("#group-search-toggle-btn")?.addEventListener("click", () => {
+    groupSearchOpen = !groupSearchOpen;
+    if (!groupSearchOpen) {
+      groupSearchQuery = "";
+    }
+    rerenderPreservingScroll();
+    if (groupSearchOpen) {
+      document.querySelector<HTMLInputElement>("#group-search-input")?.focus();
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#group-search-input")?.addEventListener("input", (ev) => {
+    groupSearchQuery = (ev.currentTarget as HTMLInputElement).value;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#group-search-clear-btn")?.addEventListener("click", () => {
+    groupSearchOpen = false;
+    groupSearchQuery = "";
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#group-export-md-btn")?.addEventListener("click", () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (!activeGroup) return;
+    void exportConversationMarkdown(
+      `${activeGroup.name}.md`,
+      t("群聊：{0}", activeGroup.name),
+      activeGroup.messages
+    );
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-group-msg-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.copyGroupMsgId;
+      const activeGroup = state.activeGroupId
+        ? state.groupChats.find((g) => g.id === state.activeGroupId)
+        : undefined;
+      const msg = activeGroup?.messages.find((m) => m.id === mid);
+      if (msg?.content) {
+        void copyTextWithFlash(msg.content, null);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>(".md-copy-code-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const codeEl = btn.closest(".md-code-block")?.querySelector("code");
+      if (codeEl?.textContent) {
+        void copyTextWithFlash(codeEl.textContent, btn);
+      }
+    });
+  });
+
+  document.querySelector("#group-new-topic-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "none" || !state.activeGroupId) return;
+    newTopicConfirmGroupId = state.activeGroupId;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#group-new-topic-cancel-btn")?.addEventListener("click", () => {
+    newTopicConfirmGroupId = null;
+    rerenderPreservingScroll();
+  });
+
+  const startNewTopic = async (keepSharedContext: boolean) => {
+    const gid = state.activeGroupId;
+    newTopicConfirmGroupId = null;
+    if (!gid) return;
+    groupDrafts[gid] = "";
+    groupTargets[gid] = [];
+    groupAutoChannels[gid] = [];
+    await callCommand("start_group_new_topic", { groupId: gid, keepSharedContext });
+  };
+
+  document.querySelector("#group-new-topic-keep-btn")?.addEventListener("click", () => {
+    void startNewTopic(true);
+  });
+
+  document.querySelector("#group-new-topic-clean-btn")?.addEventListener("click", () => {
+    void startNewTopic(false);
+  });
+
+  document.querySelector("#group-pin-round-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "none" || !state.activeGroupId) return;
+    const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
+    if (!activeGroup) return;
+    const round = getLatestRoundCompletedReplies(state, activeGroup);
+    if (!round) return;
+    const head = round.userText
+      ? t("已有结论（议题：{0}）", round.userText.replace(/\s+/g, " ").slice(0, 80))
+      : t("已有结论");
+    const lines = round.replies.map(
+      (r, i) => t("- 观点{0}: {1}", i + 1, r.text.replace(/\s+/g, " ").slice(0, 280))
+    );
+    const snippet = `${head}\n${lines.join("\n")}`.slice(0, 1800);
+    await callCommand("append_group_shared_context", {
+      groupId: state.activeGroupId,
+      snippet,
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-jump-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const pid = btn.dataset.jumpProvider;
+      const uuid = btn.dataset.jumpUuid;
+      if (!pid || !uuid) return;
+      viewMode = "provider";
+      const alreadyWarm = state.warmAccounts.some(
+        (k) => k.providerId === pid && k.uuid === uuid
+      );
+      const ok = await callCommand(
+        "switch_account",
+        { providerId: pid, uuid },
+        alreadyWarm ? null : { providerId: pid, uuid }
+      );
+      if (ok && isMobilePlatform(state.platform)) {
+        const refreshed = snapshot?.accounts.find(
+          (a) => a.providerId === pid && a.uuid === uuid
+        );
+        if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, state)) {
+          await setModal({ kind: "cue-auth", providerId: pid as ProviderId, uuid });
+        }
+      }
+    });
+  });
+
+  document.querySelector('[data-group-target="all"]')?.addEventListener("click", () => {
+    if (!state.activeGroupId) return;
+    groupTargets[state.activeGroupId] = [];
+    groupAutoChannels[state.activeGroupId] = [];
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-group-target-auto]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId;
+      const catId = btn.dataset.groupTargetAuto;
+      if (!gid || !catId) return;
+      const currentAuto = [...(groupAutoChannels[gid] ?? [])];
+      const idx = currentAuto.indexOf(catId);
+      if (idx >= 0) {
+        currentAuto.splice(idx, 1);
+      } else {
+        currentAuto.push(catId);
+        // Same-channel mutual exclusion: enabling channel auto clears any @account in that channel
+        groupTargets[gid] = (groupTargets[gid] ?? []).filter(
+          (t) => resolveMemberCategory(state, t).id !== catId
+        );
+      }
+      groupAutoChannels[gid] = currentAuto;
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-group-target-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId;
+      const catId = btn.dataset.groupTargetCat;
+      if (!gid || !catId) return;
+      const activeGroup = state.groupChats.find((g) => g.id === gid);
+      if (!activeGroup) return;
+      const catMembers = activeGroup.members.filter((m) => {
+        const meta = resolveMemberMeta(state, m);
+        return !meta.loggedOut && resolveMemberCategory(state, m).id === catId;
+      });
+      if (catMembers.length === 0) return;
+      const current = [...(groupTargets[gid] ?? [])];
+      const allSelected = catMembers.every((cm) =>
+        current.some((cur) => sameAccountKey(cur, cm))
+      );
+      if (allSelected) {
+        groupTargets[gid] = current.filter(
+          (cur) => !catMembers.some((cm) => sameAccountKey(cur, cm))
+        );
+      } else {
+        for (const cm of catMembers) {
+          if (!current.some((cur) => sameAccountKey(cur, cm))) {
+            current.push({ providerId: cm.providerId, uuid: cm.uuid });
+          }
+        }
+        groupTargets[gid] = current;
+        groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
+      }
+      rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-group-target-provider]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId;
+      const pid = btn.dataset.groupTargetProvider;
+      const uuid = btn.dataset.groupTargetUuid;
+      if (!gid || !pid || !uuid) return;
+      const current = [...(groupTargets[gid] ?? [])];
+      const idx = current.findIndex((k) => k.providerId === pid && k.uuid === uuid);
+      if (idx >= 0) {
+        current.splice(idx, 1);
+      } else {
+        current.push({ providerId: pid, uuid });
+        const catId = resolveMemberCategory(state, { providerId: pid, uuid }).id;
+        groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
+      }
+      groupTargets[gid] = current;
+      rerenderPreservingScroll();
+    });
+  });
+
+  const submitGroupMessage = async () => {
+    const gid = state.activeGroupId;
+    if (!gid || groupSending) return;
+    const raw = (groupDrafts[gid] ?? "").trim();
+    if (!raw) return;
+    const group = state.groupChats.find((g) => g.id === gid);
+    const chosen = (groupTargets[gid] ?? []).filter((t) =>
+      group?.members.some((m) => sameAccountKey(m, t))
+    );
+    const membersForMention = (group?.members ?? []).map((m) => ({
+      key: m,
+      alias: resolveMemberMeta(state, m).alias,
+      providerShort: memberProviderTag(m.providerId),
+    }));
+    const inline = extractComposerAtMentions(raw, membersForMention);
+    let chosenAutoChannels: string[] = [];
+    if (!inline.isAll) {
+      const explicitForConflict = inline.hasMention ? inline.targets : chosen;
+      const conflictCats = new Set(
+        explicitForConflict.map((t) => resolveMemberCategory(state, t).id)
+      );
+      chosenAutoChannels = (groupAutoChannels[gid] ?? []).filter(
+        (catId) =>
+          !conflictCats.has(catId) &&
+          (group?.members ?? []).some((m) => {
+            const meta = resolveMemberMeta(state, m);
+            return !meta.loggedOut && resolveMemberCategory(state, m).id === catId;
+          })
+      );
+      groupAutoChannels[gid] = chosenAutoChannels;
+    }
+    groupSending = true;
+    forceChatScrollBottomKeys.add(`group:${gid}`);
+    groupDrafts[gid] = "";
+    render();
+    restoreScrollPosition();
+    let ok = false;
+    try {
+      ok = await callCommand("send_group_message", {
+        groupId: gid,
+        content: raw,
+        targetMembers: chosen.length > 0 ? chosen : null,
+        autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
+      });
+      if (ok) {
+        forceChatScrollBottomKeys.add(`group:${gid}`);
+      }
+    } finally {
+      groupSending = false;
+      if (!ok && !groupDrafts[gid]) {
+        groupDrafts[gid] = raw;
+      }
+      render();
+      restoreScrollPosition();
+    }
+  };
+
+  const bindSlashTemplateMenu = (
+    inputEl: HTMLTextAreaElement | null,
+    menuEl: HTMLElement | null,
+    onDraftChange: (nextVal: string) => void
+  ): { isOpen: () => boolean; handleKeyDown: (ev: KeyboardEvent) => boolean } => {
+    const templates = state.promptTemplates ?? [];
+    let activeStart = -1;
+    let activeIdx = 0;
+    let filtered: PromptTemplate[] = [];
+
+    const hide = () => {
+      activeStart = -1;
+      activeIdx = 0;
+      filtered = [];
+      if (menuEl) {
+        menuEl.hidden = true;
+        menuEl.innerHTML = "";
+      }
+    };
+
+    const applyCandidate = (idx: number) => {
+      const picked = filtered[idx];
+      if (!picked || !inputEl || activeStart < 0) return;
+      const cursor = inputEl.selectionStart ?? inputEl.value.length;
+      const val = inputEl.value;
+      const nextVal = val.slice(0, activeStart) + picked.content + val.slice(cursor);
+      inputEl.value = nextVal;
+      onDraftChange(nextVal);
+      const nextCursor = activeStart + picked.content.length;
+      inputEl.setSelectionRange(nextCursor, nextCursor);
+      hide();
+    };
+
+    const renderMenu = () => {
+      if (!menuEl || filtered.length === 0) {
+        hide();
+        return;
+      }
+      if (activeIdx >= filtered.length) activeIdx = 0;
+      if (activeIdx < 0) activeIdx = filtered.length - 1;
+      menuEl.innerHTML =
+        `<div class="group-mention-group-title">${tHtml("快捷指令模板（↑↓选择 · Enter插入）")}</div>` +
+        filtered
+          .map(
+            (t, i) => `
+          <button class="group-mention-item ${i === activeIdx ? "active" : ""}" data-slash-idx="${i}" type="button">
+            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(t.title)}</span>
+            <span class="group-mention-item-sub">${escapeHtml(t.content.slice(0, 48))}</span>
+          </button>
+        `
+          )
+          .join("");
+      menuEl.hidden = false;
+      menuEl.querySelectorAll<HTMLButtonElement>("[data-slash-idx]").forEach((btn) => {
+        btn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          const idx = Number(btn.dataset.slashIdx ?? "-1");
+          if (idx >= 0) applyCandidate(idx);
+        });
+      });
+      menuEl
+        .querySelector<HTMLElement>(".group-mention-item.active")
+        ?.scrollIntoView({ block: "nearest" });
+    };
+
+    const sync = () => {
+      if (!inputEl || !menuEl || templates.length === 0) {
+        hide();
+        return;
+      }
+      const cursor = inputEl.selectionStart ?? inputEl.value.length;
+      const before = inputEl.value.slice(0, cursor);
+      const m = /(?:^|\s)\/([^\s]*)$/.exec(before);
+      if (!m) {
+        hide();
+        return;
+      }
+      const queryLower = m[1].toLowerCase();
+      const slashStart = m.index + (m[0].startsWith("/") ? 0 : 1);
+      const matched = templates.filter(
+        (t) =>
+          !queryLower ||
+          t.shortcut.toLowerCase().includes(queryLower) ||
+          t.title.toLowerCase().includes(queryLower) ||
+          t.content.toLowerCase().includes(queryLower)
+      );
+      if (matched.length === 0) {
+        hide();
+        return;
+      }
+      activeStart = slashStart;
+      filtered = matched.slice(0, 12);
+      activeIdx = 0;
+      renderMenu();
+    };
+
+    inputEl?.addEventListener("input", sync);
+    inputEl?.addEventListener("click", sync);
+    inputEl?.addEventListener("blur", () => {
+      window.setTimeout(hide, 120);
+    });
+
+    return {
+      isOpen: () => Boolean(menuEl && !menuEl.hidden && filtered.length > 0),
+      handleKeyDown: (ev: KeyboardEvent) => {
+        if (!menuEl || menuEl.hidden || filtered.length === 0) return false;
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          activeIdx = (activeIdx + 1) % filtered.length;
+          renderMenu();
+          return true;
+        }
+        if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          activeIdx = (activeIdx - 1 + filtered.length) % filtered.length;
+          renderMenu();
+          return true;
+        }
+        if ((ev.key === "Enter" && !ev.isComposing) || ev.key === "Tab") {
+          ev.preventDefault();
+          applyCandidate(activeIdx);
+          return true;
+        }
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          hide();
+          return true;
+        }
+        return false;
+      },
+    };
+  };
+
+  const groupInputEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+  if (groupInputEl && state.activeGroupId) {
+    const activeGid = state.activeGroupId;
+    const activeGroup = state.groupChats.find((g) => g.id === activeGid);
+    const mentionMenuEl = document.querySelector<HTMLElement>("#group-mention-menu");
+    const targetHintEl = document.querySelector<HTMLElement>("#group-target-hint");
+
+    type MentionCandidate = { label: string; sub: string; insert: string; groupLabel?: string };
+    const composerAliasCounts = new Map<string, number>();
+    for (const m of activeGroup?.members ?? []) {
+      const a = resolveMemberMeta(state, m).alias.trim().toLowerCase();
+      composerAliasCounts.set(a, (composerAliasCounts.get(a) ?? 0) + 1);
+    }
+    const composerMembers = (activeGroup?.members ?? []).map((m) => ({
+      key: m,
+      alias: resolveMemberMeta(state, m).alias,
+      providerShort: memberProviderTag(m.providerId),
+      categoryId: resolveMemberCategory(state, m).id,
+    }));
+    const activeWorkflowMode: GroupWorkflowMode = "parallel"; // GEN-24: Review/A2A retired — sends are always parallel
+    const activeRelayHops = activeGroup?.maxRelayHops ?? 2;
+    const composerCategories = activeGroup
+      ? groupByMemberCategory(
+          state,
+          activeGroup.members
+            .filter((m) => !resolveMemberMeta(state, m).loggedOut)
+            .map((m) => ({ key: m }))
+        )
+      : [];
+    const mentionCandidates: MentionCandidate[] = activeGroup
+      ? [
+          {
+            label: t("全体成员"),
+            sub: t("向全部有效成员转发"),
+            insert: getLanguage() === "zh-CN" ? "全体成员" : "all",
+          },
+          ...groupByMemberCategory(
+            state,
+            activeGroup.members.map((m) => ({ key: m }))
+          ).flatMap((cat) =>
+            cat.items.map(({ key: m }) => {
+              const meta = resolveMemberMeta(state, m);
+              const tag = memberProviderTag(m.providerId);
+              const isDupAlias =
+                (composerAliasCounts.get(meta.alias.trim().toLowerCase()) ?? 0) > 1;
+              const roleText = (activeGroup.memberRoles ?? []).find((r) =>
+                sameAccountKey(r.member, m)
+              )?.role;
+              return {
+                label: isDupAlias ? `${meta.alias}(${tag})` : meta.alias,
+                sub: meta.loggedOut
+                  ? t("{0} · 未登录", cat.label)
+                  : meta.pageError
+                    ? t("{0} · 状态异常", cat.label)
+                    : roleText
+                      ? `${cat.label} · ${roleText}`
+                      : cat.label,
+                insert: isDupAlias ? `${meta.alias}(${tag})` : meta.alias,
+                groupLabel: cat.label,
+              };
+            })
+          ),
+        ]
+      : [];
+
+    let filteredMentions: MentionCandidate[] = [];
+    let activeMentionStart = -1;
+    let activeMentionIdx = 0;
+
+    const findActiveAtQuery = (
+      val: string,
+      cursor: number
+    ): { start: number; query: string } | null => {
+      const before = val.slice(0, cursor);
+      for (let i = before.length - 1; i >= 0; i -= 1) {
+        const ch = before[i];
+        if (/\s/.test(ch)) return null;
+        if (ch === "@") {
+          if (i > 0 && isAsciiWordChar(before[i - 1])) return null;
+          return { start: i, query: before.slice(i + 1) };
+        }
+      }
+      return null;
+    };
+
+    const syncInlineMentionAutoExclusion = () => {
+      if (!activeGroup) return;
+      const inline = extractComposerAtMentions(groupInputEl.value, composerMembers);
+      if (!inline.hasMention) return;
+      const prevAuto = groupAutoChannels[activeGid] ?? [];
+      if (prevAuto.length === 0) return;
+
+      let nextAuto = prevAuto;
+      if (inline.isAll) {
+        nextAuto = [];
+      } else {
+        const conflictCats = new Set(
+          inline.targets.map((t) => resolveMemberCategory(state, t).id)
+        );
+        nextAuto = prevAuto.filter((catId) => !conflictCats.has(catId));
+      }
+
+      if (nextAuto.length !== prevAuto.length) {
+        groupAutoChannels[activeGid] = nextAuto;
+        const removed = prevAuto.filter((c) => !nextAuto.includes(c));
+        for (const catId of removed) {
+          document
+            .querySelector(`[data-group-target-auto="${CSS.escape(catId)}"]`)
+            ?.classList.remove("active");
+          const catInfo = composerCategories.find((c) => c.id === catId);
+          const allSelected = Boolean(
+            catInfo &&
+              catInfo.items.length > 0 &&
+              catInfo.items.every((m) =>
+                (groupTargets[activeGid] ?? []).some((t) => sameAccountKey(t, m.key))
+              )
+          );
+          if (!allSelected) {
+            document
+              .querySelector(`[data-group-target-cat="${CSS.escape(catId)}"]`)
+              ?.classList.remove("active");
+          }
+        }
+        const validSelected = (groupTargets[activeGid] ?? []).filter((t) =>
+          activeGroup.members.some((m) => sameAccountKey(m, t))
+        );
+        if (validSelected.length === 0 && nextAuto.length === 0) {
+          document.querySelector('[data-group-target="all"]')?.classList.add("active");
+        }
+      }
+    };
+
+    const updateComposerHint = () => {
+      if (!targetHintEl || !activeGroup) return;
+      const validSelected = (groupTargets[activeGid] ?? []).filter((t) =>
+        activeGroup.members.some((m) => sameAccountKey(m, t))
+      );
+      const validAutoLabels = (groupAutoChannels[activeGid] ?? [])
+        .map((id) => {
+          const cat = composerCategories.find((c) => c.id === id);
+          return cat ? { id: cat.id, label: cat.label } : null;
+        })
+        .filter((x): x is { id: string; label: string } => Boolean(x));
+      targetHintEl.textContent = formatComposerHintText(
+        groupInputEl.value,
+        validSelected,
+        composerMembers,
+        activeWorkflowMode,
+        activeRelayHops,
+        validAutoLabels
+      );
+    };
+
+    const hideMentionMenu = () => {
+      filteredMentions = [];
+      activeMentionStart = -1;
+      activeMentionIdx = 0;
+      if (mentionMenuEl) {
+        mentionMenuEl.hidden = true;
+        mentionMenuEl.innerHTML = "";
+      }
+    };
+
+    const applyMentionCandidate = (idx: number) => {
+      const picked = filteredMentions[idx];
+      if (!picked || activeMentionStart < 0) return;
+      const cursor = groupInputEl.selectionStart ?? groupInputEl.value.length;
+      const val = groupInputEl.value;
+      const inserted = `@${picked.insert} `;
+      const nextVal = val.slice(0, activeMentionStart) + inserted + val.slice(cursor);
+      groupInputEl.value = nextVal;
+      groupDrafts[activeGid] = nextVal;
+      const nextCursor = activeMentionStart + inserted.length;
+      groupInputEl.setSelectionRange(nextCursor, nextCursor);
+      hideMentionMenu();
+      syncInlineMentionAutoExclusion();
+      updateComposerHint();
+    };
+
+    const renderMentionMenu = () => {
+      if (!mentionMenuEl || filteredMentions.length === 0) {
+        hideMentionMenu();
+        return;
+      }
+      if (activeMentionIdx >= filteredMentions.length) activeMentionIdx = 0;
+      if (activeMentionIdx < 0) activeMentionIdx = filteredMentions.length - 1;
+      let prevGroup = "";
+      mentionMenuEl.innerHTML = filteredMentions
+        .map((c, i) => {
+          let headerHtml = "";
+          if (c.groupLabel && c.groupLabel !== prevGroup) {
+            prevGroup = c.groupLabel;
+            headerHtml = `<div class="group-mention-group-title">${escapeHtml(c.groupLabel)}</div>`;
+          }
+          return `
+            ${headerHtml}
+            <button
+              class="group-mention-item ${i === activeMentionIdx ? "active" : ""}"
+              data-mention-idx="${i}"
+              type="button"
+            >
+              <span class="group-mention-item-label">@${escapeHtml(c.label)}</span>
+              <span class="group-mention-item-sub">${escapeHtml(c.sub)}</span>
+            </button>
+          `;
+        })
+        .join("");
+      mentionMenuEl.hidden = false;
+      mentionMenuEl.querySelectorAll<HTMLButtonElement>("[data-mention-idx]").forEach((btn) => {
+        btn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          const idx = Number(btn.dataset.mentionIdx ?? "-1");
+          if (idx >= 0) applyMentionCandidate(idx);
+        });
+      });
+      mentionMenuEl
+        .querySelector<HTMLElement>(".group-mention-item.active")
+        ?.scrollIntoView({ block: "nearest" });
+    };
+
+    const syncMentionMenu = () => {
+      if (!mentionMenuEl || mentionCandidates.length === 0) {
+        hideMentionMenu();
+        return;
+      }
+      const cursor = groupInputEl.selectionStart ?? groupInputEl.value.length;
+      const activeAt = findActiveAtQuery(groupInputEl.value, cursor);
+      if (!activeAt) {
+        hideMentionMenu();
+        return;
+      }
+      const q = activeAt.query.trim().toLowerCase();
+      const matched = mentionCandidates.filter(
+        (c) =>
+          !q ||
+          c.label.toLowerCase().includes(q) ||
+          c.sub.toLowerCase().includes(q)
+      );
+      if (matched.length === 0) {
+        hideMentionMenu();
+        return;
+      }
+      activeMentionStart = activeAt.start;
+      filteredMentions = matched;
+      activeMentionIdx = 0;
+      renderMentionMenu();
+    };
+
+    const groupSlashMenuCtrl = bindSlashTemplateMenu(
+      groupInputEl,
+      document.querySelector<HTMLElement>("#group-slash-menu"),
+      (nextVal) => {
+        groupDrafts[activeGid] = nextVal;
+      }
+    );
+
+    groupInputEl.addEventListener("input", () => {
+      groupDrafts[activeGid] = groupInputEl.value;
+      syncInlineMentionAutoExclusion();
+      updateComposerHint();
+      syncMentionMenu();
+    });
+    groupInputEl.addEventListener("click", () => {
+      syncMentionMenu();
+    });
+    groupInputEl.addEventListener("blur", () => {
+      window.setTimeout(hideMentionMenu, 120);
+    });
+    groupInputEl.addEventListener("keydown", (ev) => {
+      if (mentionMenuEl && !mentionMenuEl.hidden && filteredMentions.length > 0) {
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          activeMentionIdx = (activeMentionIdx + 1) % filteredMentions.length;
+          renderMentionMenu();
+          return;
+        }
+        if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          activeMentionIdx =
+            (activeMentionIdx - 1 + filteredMentions.length) % filteredMentions.length;
+          renderMentionMenu();
+          return;
+        }
+        if ((ev.key === "Enter" && !ev.isComposing) || ev.key === "Tab") {
+          ev.preventDefault();
+          applyMentionCandidate(activeMentionIdx);
+          return;
+        }
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          hideMentionMenu();
+          return;
+        }
+      }
+      if (groupSlashMenuCtrl.handleKeyDown(ev)) {
+        return;
+      }
+      if (ev.key === "Enter" && !ev.isComposing && (!ev.shiftKey || ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault();
+        void submitGroupMessage();
+      }
+    });
+  }
+
+  document.querySelector("#group-send-btn")?.addEventListener("click", () => {
+    void submitGroupMessage();
+  });
+
+  document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
+    cycleThemeMode();
+  });
+
+  document.querySelector("#settings-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "none") return;
+    await setModal({
+      kind: "settings",
+      minimizeToTray: state.settings.minimizeToTray,
+      globalShortcut: state.settings.globalShortcut,
+      autoApprove: Boolean(state.settings.autoApprove),
+      isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
+      silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
+      enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
+      uiZoomPercent: clampUiZoomPercent(state.settings.uiZoomPercent),
+      replyNotificationEnabled: state.settings.replyNotificationEnabled ?? true,
+      replySoundEnabled: state.settings.replySoundEnabled ?? true,
+      replySoundPreset: resolveReplySoundPreset(state.settings.replySoundPreset).id,
+      replySoundVolume: Math.max(10, Math.min(100, state.settings.replySoundVolume ?? 85)),
+      replySoundCustomName: state.settings.replySoundCustomName ?? null,
+      replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
+      clearReplySoundCustom: false,
+      notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
+    });
+  });
+
+  document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    if (value !== "zh-CN" && value !== "en" && value !== "id") return;
+    setLanguage(value);
+    void syncNativeLanguage();
+    rerenderPreservingScroll();
+    document.querySelector<HTMLSelectElement>("#modal-language-select")?.focus({ preventScroll: true });
+  });
+
+  const syncZoomControlsDom = (zoomVal: number) => {
+    const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
+    if (slider) slider.value = String(zoomVal);
+    const pctEl = document.querySelector("#modal-ui-zoom-pct");
+    if (pctEl) pctEl.textContent = `${zoomVal}%`;
+    document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.uiZoomPreset) === zoomVal);
+    });
+  };
+  document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "settings") return;
+    const val = clampUiZoomPercent(Number((ev.currentTarget as HTMLInputElement).value));
+    modal.uiZoomPercent = val;
+    syncZoomControlsDom(val);
+    void applyFrontendUiZoom(val, false);
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const val = clampUiZoomPercent(Number(btn.dataset.uiZoomPreset));
+      modal.uiZoomPercent = val;
+      syncZoomControlsDom(val);
+      void applyFrontendUiZoom(val, false);
+    });
+  });
+  document.querySelector("#modal-ui-zoom-reset-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.saving) return;
+    modal.uiZoomPercent = 100;
+    syncZoomControlsDom(100);
+    void applyFrontendUiZoom(100, false);
+  });
+
+  document.querySelector("#sync-btn")?.addEventListener("click", () => {
+    void openSyncModal();
+  });
+
+  document.querySelector("#sync-account-picker-toggle")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.accountPickerExpanded = !modal.accountPickerExpanded;
+    render();
+  });
+
+  document.querySelector("#sync-account-select-all")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.selectedAccountKeys = state.accounts.map((a) => `${a.providerId}:${a.uuid}`);
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector("#sync-account-select-none")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.selectedAccountKeys = [];
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelectorAll<HTMLInputElement>(".sync-account-pick-cb").forEach((cb) => {
+    cb.addEventListener("change", (ev) => {
+      if (modal.kind !== "sync") return;
+      const el = ev.currentTarget as HTMLInputElement;
+      const key = (el.dataset.accountKey || "").trim();
+      if (!key) return;
+      const lower = key.toLowerCase();
+      const next = modal.selectedAccountKeys.filter((k) => k.toLowerCase() !== lower);
+      if (el.checked) {
+        next.push(key);
+      }
+      modal.selectedAccountKeys = next;
+      modal.error = undefined;
+      const countEl = document.querySelector("#sync-account-picker-count");
+      if (countEl) {
+        const set = new Set(next.map((k) => k.toLowerCase()));
+        const total = state.accounts.length;
+        const selected = state.accounts.filter((a) =>
+          set.has(`${a.providerId}:${a.uuid}`.toLowerCase())
+        ).length;
+        countEl.textContent =
+          selected === total ? t("同步 / 导出账号：全部 {0} 个", total) : t("同步 / 导出账号：已选 {0} / {1} 个", selected, total);
+      }
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-include-proxy-toggle")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.includeProxy = Boolean((ev.currentTarget as HTMLInputElement).checked);
+    modal.error = undefined;
+    modal.copyHint = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-relay-toggle")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.relayEnabled = Boolean((ev.currentTarget as HTMLInputElement).checked);
+    modal.error = undefined;
+    modal.copyHint = undefined;
+    render();
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-relay-url")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    const val = (ev.currentTarget as HTMLInputElement).value;
+    modal.relayUrlDraft = val;
+    try {
+      const trimmed = val.trim();
+      if (trimmed) {
+        localStorage.setItem("maam_sync_relay_url", trimmed);
+      } else {
+        localStorage.removeItem("maam_sync_relay_url");
+      }
+    } catch {
+    }
+    modal.error = undefined;
+  });
+
+  document.querySelector("#sync-tab-lan")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.tab = "lan";
+    modal.error = undefined;
+    modal.copyHint = undefined;
+    modal.webdavHint = undefined;
+    render();
+  });
+
+  document.querySelector("#sync-tab-webdav")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.tab = "webdav";
+    modal.error = undefined;
+    modal.copyHint = undefined;
+    modal.webdavHint = undefined;
+    render();
+  });
+
+  document.querySelector("#sync-tab-file")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.tab = "file";
+    modal.error = undefined;
+    modal.copyHint = undefined;
+    modal.webdavHint = undefined;
+    render();
+  });
+
+  const buildCloudRequestConfig = (cur: Extract<typeof modal, { kind: "sync" }>) => ({
+    provider: cur.cloudProvider,
+    url: cur.webdavUrlDraft.trim(),
+    username: cur.webdavUserDraft.trim(),
+    password: cur.webdavPassDraft,
+    filename: cur.webdavFilenameDraft.trim() || null,
+    authHeaderName: cur.cloudAuthHeaderDraft.trim(),
+    authToken: cur.cloudAuthTokenDraft.trim(),
+    gistId: cur.cloudGistIdDraft.trim(),
+    slotId: cur.cloudSlotIdDraft.trim() || "default",
+  });
+
+  const syncCloudModalDrafts = (
+    cur: Extract<typeof modal, { kind: "sync" }>,
+    snap: ManagerSnapshot
+  ) => {
+    const w = snap.settings.webdav;
+    if (!w) return;
+    cur.cloudProvider = w.provider ?? "webdav";
+    cur.cloudDraftsByProvider = {};
+    cur.webdavUrlDraft = w.url ?? "";
+    cur.webdavUserDraft = w.username ?? "";
+    cur.webdavPassDraft = w.password ?? "";
+    cur.webdavFilenameDraft = w.filename || "maam-sync.maam";
+    cur.cloudAuthHeaderDraft = w.authHeaderName ?? "";
+    cur.cloudAuthTokenDraft = w.authToken ?? "";
+    cur.cloudGistIdDraft = w.gistId ?? "";
+    cur.cloudSlotIdDraft = w.slotId || "default";
+    cur.webdavSyncPassDraft = w.syncPassphrase ?? "";
+    cur.webdavAutoEnabled = Boolean(w.autoSyncEnabled);
+    cur.webdavAutoPullStartup = w.autoPullOnStartup ?? true;
+    cur.cloudAutoPushOnAuth = w.autoPushOnAuth ?? true;
+    cur.cloudAutoPullOnResume = w.autoPullOnResume ?? true;
+    cur.webdavAutoIntervalMins = w.autoPushIntervalMins ?? 15;
+    cur.webdavAutoIncludeProxy = Boolean(w.autoIncludeProxy);
+  };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-cloud-provider]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "sync") return;
+      const next = (btn.dataset.cloudProvider || "webdav") as CloudSyncProvider;
+      if (next === modal.cloudProvider) return;
+      modal.cloudDraftsByProvider ??= {};
+      modal.cloudDraftsByProvider[modal.cloudProvider] = {
+        url: modal.webdavUrlDraft,
+        username: modal.webdavUserDraft,
+        password: modal.webdavPassDraft,
+        filename: modal.webdavFilenameDraft,
+        authHeaderName: modal.cloudAuthHeaderDraft,
+        authToken: modal.cloudAuthTokenDraft,
+        gistId: modal.cloudGistIdDraft,
+        slotId: modal.cloudSlotIdDraft,
+      };
+      const savedProvider = state.settings.webdav?.provider ?? "webdav";
+      const restored =
+        modal.cloudDraftsByProvider[next] ??
+        (next === savedProvider && state.settings.webdav
+          ? {
+              url: state.settings.webdav.url ?? "",
+              username: state.settings.webdav.username ?? "",
+              password: state.settings.webdav.password ?? "",
+              filename: state.settings.webdav.filename || "maam-sync.maam",
+              authHeaderName: state.settings.webdav.authHeaderName ?? "",
+              authToken: state.settings.webdav.authToken ?? "",
+              gistId: state.settings.webdav.gistId ?? "",
+              slotId: state.settings.webdav.slotId || "default",
+            }
+          : {
+              url: "",
+              username: "",
+              password: "",
+              filename: "maam-sync.maam",
+              authHeaderName: "",
+              authToken: "",
+              gistId: "",
+              slotId: "default",
+            });
+      modal.cloudProvider = next;
+      modal.webdavUrlDraft = restored.url;
+      modal.webdavUserDraft = restored.username;
+      modal.webdavPassDraft = restored.password;
+      modal.webdavFilenameDraft = restored.filename;
+      modal.cloudAuthHeaderDraft = restored.authHeaderName;
+      modal.cloudAuthTokenDraft = restored.authToken;
+      modal.cloudGistIdDraft = restored.gistId;
+      modal.cloudSlotIdDraft = restored.slotId;
+      modal.cloudConfigQr = null;
+      modal.webdavHint = undefined;
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-url")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+    modal.webdavHint = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-user")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavUserDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavPassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-filename")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavFilenameDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-cloud-header")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudAuthHeaderDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-cloud-token")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudAuthTokenDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-cloud-gist-id")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudGistIdDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-cloud-slot")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudSlotIdDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-sync-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavSyncPassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector("#sync-webdav-test-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.webdavTestBusy) return;
+    cur.webdavTestBusy = true;
+    cur.error = undefined;
+    cur.webdavHint = undefined;
+    render();
+    try {
+      const res = await invoke<CloudSyncTestResult>("test_cloud_sync", {
+        config: buildCloudRequestConfig(cur),
+      });
+      if (modal === cur) {
+        if (res.resolvedGistId && !cur.cloudGistIdDraft.trim()) {
+          cur.cloudGistIdDraft = res.resolvedGistId;
+        }
+        cur.webdavHint = res.message;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.webdavTestBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-webdav-push-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.webdavPushBusy || cur.webdavPullBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = t("请至少选择一个要同步的账号");
+      render();
+      return;
+    }
+    cur.webdavPushBusy = true;
+    cur.error = undefined;
+    cur.webdavHint = undefined;
+    cur.importSummary = null;
+    render();
+    try {
+      const res = await invoke<CloudSyncPushResult>("push_cloud_sync", {
+        config: buildCloudRequestConfig(cur),
+        passphrase: cur.webdavSyncPassDraft,
+        includeProxy: cur.includeProxy,
+        accountKeys: cur.selectedAccountKeys,
+      });
+      if (modal === cur) {
+        const kb = Math.max(1, Math.round(res.sizeBytes / 1024));
+        const gistNote =
+          res.resolvedGistId && !cur.cloudGistIdDraft.trim()
+            ? t("（已自动创建私有 Gist：{0}）", res.resolvedGistId)
+            : "";
+        if (res.resolvedGistId) {
+          cur.cloudGistIdDraft = res.resolvedGistId;
+        }
+        cur.webdavHint =
+          t("已加密上传 {0} 个账号（含 {1} 个登录态，约 {2} KB）", res.accountCount, res.cookieAccountCount, kb) +
+          gistNote;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.webdavPushBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-webdav-pull-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.webdavPullBusy || cur.webdavPushBusy) return;
+    cur.webdavPullBusy = true;
+    cur.error = undefined;
+    cur.webdavHint = undefined;
+    cur.importSummary = null;
+    render();
+    try {
+      const res = await invoke<ImportSyncBundleResponse>("pull_cloud_sync", {
+        config: buildCloudRequestConfig(cur),
+        passphrase: cur.webdavSyncPassDraft,
+        includeProxy: cur.includeProxy,
+      });
+      snapshot = res.snapshot;
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.importSummary = res.summary;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.webdavPullBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-webdav-auto-enabled")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavAutoEnabled = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#sync-webdav-auto-pull")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavAutoPullStartup = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#sync-cloud-auto-push-auth")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudAutoPushOnAuth = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#sync-cloud-auto-pull-resume")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudAutoPullOnResume = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#sync-webdav-auto-proxy")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavAutoIncludeProxy = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLSelectElement>("#sync-webdav-auto-interval")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.webdavAutoIntervalMins = Number((ev.currentTarget as HTMLSelectElement).value) || 15;
+  });
+  document.querySelector("#sync-webdav-auto-save-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.webdavAutoSaving) return;
+    cur.webdavAutoSaving = true;
+    cur.error = undefined;
+    cur.webdavHint = undefined;
+    render();
+    try {
+      snapshot = await invoke<ManagerSnapshot>("update_cloud_sync_config", {
+        config: buildCloudRequestConfig(cur),
+        syncPassphrase: cur.webdavSyncPassDraft,
+        autoSyncEnabled: cur.webdavAutoEnabled,
+        autoPullOnStartup: cur.webdavAutoPullStartup,
+        autoPushOnAuth: cur.cloudAutoPushOnAuth,
+        autoPullOnResume: cur.cloudAutoPullOnResume,
+        autoPushIntervalMins: cur.webdavAutoIntervalMins,
+        autoIncludeProxy: cur.webdavAutoIncludeProxy,
+      });
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.webdavHint = t("自动同步设置已保存");
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.webdavAutoSaving = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-cloud-cfg-gen-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.cloudConfigQrBusy) return;
+    cur.cloudConfigQrBusy = true;
+    cur.error = undefined;
+    render();
+    try {
+      const qr = await invoke<CloudSyncConfigQrResult>("export_cloud_sync_config_qr", {
+        config: buildCloudRequestConfig(cur),
+        syncPassphrase: cur.webdavSyncPassDraft,
+        autoSyncEnabled: cur.webdavAutoEnabled,
+        autoPullOnStartup: cur.webdavAutoPullStartup,
+        autoPushOnAuth: cur.cloudAutoPushOnAuth,
+        autoPullOnResume: cur.cloudAutoPullOnResume,
+        autoPushIntervalMins: cur.webdavAutoIntervalMins,
+        autoIncludeProxy: cur.webdavAutoIncludeProxy,
+      });
+      if (modal === cur) {
+        cur.cloudConfigQr = qr;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.cloudConfigQrBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-cloud-cfg-copy-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || !cur.cloudConfigQr) return;
+    try {
+      await navigator.clipboard.writeText(cur.cloudConfigQr.configUri);
+      cur.webdavHint = t("已复制配置串");
+    } catch {
+      cur.webdavHint = t("复制失败，请手动复制配置串");
+    }
+    render();
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-cloud-cfg-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.cloudConfigImportDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  const applyCloudConfigUri = async (
+    cur: Extract<typeof modal, { kind: "sync" }>,
+    rawUri: string
+  ) => {
+    const uri = rawUri.trim();
+    if (!uri) {
+      cur.error = t("请先粘贴 maam-cloud-cfg:// 配置串");
+      render();
+      return;
+    }
+    cur.cloudConfigImportBusy = true;
+    cur.error = undefined;
+    cur.webdavHint = undefined;
+    render();
+    try {
+      snapshot = await invoke<ManagerSnapshot>("import_cloud_sync_config_uri", {
+        configUri: uri,
+        pullNow: true,
+      });
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.tab = "webdav";
+        cur.cloudConfigImportDraft = "";
+        syncCloudModalDrafts(cur, snapshot);
+        cur.webdavHint = t("已导入云端同步配置并完成首轮同步");
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.cloudConfigImportBusy = false;
+        render();
+      }
+    }
+  };
+
+  document.querySelector("#sync-cloud-cfg-import-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.cloudConfigImportBusy) return;
+    await applyCloudConfigUri(cur, cur.cloudConfigImportDraft);
+  });
+
+  document.querySelector("#sync-cloud-cfg-scan-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.cloudConfigImportBusy) return;
+    cur.cloudConfigImportBusy = true;
+    cur.error = undefined;
+    render();
+    try {
+      const scanned = await invoke<ScanQrResult>("scan_sync_qr_code");
+      if (modal !== cur || scanned.cancelled) return;
+      const raw = (scanned.content || "").trim();
+      if (!raw) {
+        cur.error = t("未识别到有效的同步二维码内容");
+        return;
+      }
+      await applyCloudConfigUri(cur, raw);
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.cloudConfigImportBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-lan-share-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.lanSharePassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-lan-pull-addr")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    const val = (ev.currentTarget as HTMLInputElement).value;
+    modal.lanPullAddrDraft = val;
+    const hashIdx = val.indexOf("#");
+    if (val.trim().startsWith("maam-sync://") && hashIdx > 0) {
+      const addrPart = val.slice(0, hashIdx).trim();
+      const frag = val.slice(hashIdx + 1).trim();
+      if (frag) {
+        try {
+          modal.lanPullAddrDraft = addrPart;
+          modal.lanPullPassDraft = decodeURIComponent(frag);
+          (ev.currentTarget as HTMLInputElement).value = modal.lanPullAddrDraft;
+          const passEl = document.querySelector<HTMLInputElement>("#sync-lan-pull-pass");
+          if (passEl) passEl.value = modal.lanPullPassDraft;
+        } catch {
+        }
+      }
+    }
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-lan-pull-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.lanPullPassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-file-export-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.fileExportPassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-file-import-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.fileImportPassDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLTextAreaElement>("#sync-file-import-json")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.fileImportJsonDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    modal.error = undefined;
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-file-picker")?.addEventListener("change", async (ev) => {
+    const cur = modal;
+    if (cur.kind !== "sync") return;
+    const inputEl = ev.currentTarget as HTMLInputElement;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (modal !== cur) return;
+      cur.fileImportFileName = file.name;
+      cur.fileImportJsonDraft = text;
+      cur.error = undefined;
+      render();
+    } catch (err) {
+      if (modal !== cur) return;
+      cur.error = t("读取备份文件失败: {0}", String(err));
+      render();
+    }
+  });
+
+  document.querySelector("#sync-lan-start-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.lanShareBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = t("请至少选择一个要同步的账号");
+      render();
+      return;
+    }
+    cur.lanShareBusy = true;
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    render();
+    try {
+      const info = cur.relayEnabled
+        ? await invoke<LanSyncShareInfo>("start_relay_sync_share", {
+            relayUrl: cur.relayUrlDraft.trim() || null,
+            includeProxy: cur.includeProxy,
+            accountKeys: cur.selectedAccountKeys,
+          })
+        : await invoke<LanSyncShareInfo>("start_lan_sync_share", {
+            passphrase: cur.lanSharePassDraft.trim() || null,
+            includeProxy: cur.includeProxy,
+            accountKeys: cur.selectedAccountKeys,
+          });
+      if (modal === cur) {
+        cur.lanShareInfo = info;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.lanShareBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-lan-stop-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync") return;
+    await invoke("stop_lan_sync_share").catch(() => {});
+    if (modal === cur) {
+      cur.lanShareInfo = null;
+      cur.copyHint = undefined;
+      render();
+    }
+  });
+
+  document.querySelector("#sync-lan-copy-uri-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || !cur.lanShareInfo) return;
+    try {
+      await navigator.clipboard.writeText(cur.lanShareInfo.syncUri);
+      cur.copyHint = t("已复制同步串（可在另一台设备地址栏直接粘贴）");
+    } catch {
+      cur.copyHint = t("复制失败，请手动抄录地址与口令");
+    }
+    render();
+  });
+
+  document.querySelector("#sync-lan-scan-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.lanScanBusy || cur.lanPullBusy) return;
+    cur.lanScanBusy = true;
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    cur.importSummary = null;
+    render();
+    try {
+      const scanned = await invoke<ScanQrResult>("scan_sync_qr_code");
+      if (modal !== cur || scanned.cancelled) return;
+      const raw = (scanned.content || "").trim();
+      if (!raw) {
+        cur.error = t("未识别到有效的同步二维码内容");
+        return;
+      }
+      if (raw.startsWith("maam-cloud-cfg://")) {
+        await applyCloudConfigUri(cur, raw);
+        return;
+      }
+      let parsedAddr = raw;
+      let parsedPass = cur.lanPullPassDraft.trim();
+      const hashIdx = raw.indexOf("#");
+      if (hashIdx > 0) {
+        parsedAddr = raw.slice(0, hashIdx).trim();
+        const frag = raw.slice(hashIdx + 1).trim();
+        if (frag) {
+          try {
+            parsedPass = decodeURIComponent(frag);
+          } catch {
+            parsedPass = frag;
+          }
+        }
+      }
+      cur.lanPullAddrDraft = parsedAddr;
+      if (parsedPass) {
+        cur.lanPullPassDraft = parsedPass;
+      }
+      if (!parsedPass) {
+        cur.copyHint = t("已识别同步地址，请补充输入口令后点击「拉取并合并」");
+        return;
+      }
+      cur.lanPullBusy = true;
+      render();
+      const res = await invoke<ImportSyncBundleResponse>("pull_lan_sync_share", {
+        address: parsedAddr,
+        passphrase: parsedPass,
+        includeProxy: cur.includeProxy,
+      });
+      snapshot = res.snapshot;
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.importSummary = res.summary;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.lanScanBusy = false;
+        cur.lanPullBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-lan-pull-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.lanPullBusy) return;
+    if (cur.lanPullAddrDraft.trim().startsWith("maam-cloud-cfg://")) {
+      await applyCloudConfigUri(cur, cur.lanPullAddrDraft.trim());
+      return;
+    }
+    cur.lanPullBusy = true;
+    cur.error = undefined;
+    cur.importSummary = null;
+    render();
+    try {
+      const res = await invoke<ImportSyncBundleResponse>("pull_lan_sync_share", {
+        address: cur.lanPullAddrDraft.trim(),
+        passphrase: cur.lanPullPassDraft.trim(),
+        includeProxy: cur.includeProxy,
+      });
+      snapshot = res.snapshot;
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.importSummary = res.summary;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.lanPullBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-file-export-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.fileExportBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = t("请至少选择一个要同步的账号");
+      render();
+      return;
+    }
+    cur.fileExportBusy = true;
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    render();
+    try {
+      const res = await invoke<ExportSyncBundleResponse>("export_sync_bundle", {
+        passphrase: cur.fileExportPassDraft,
+        includeProxy: cur.includeProxy,
+        accountKeys: cur.selectedAccountKeys,
+      });
+      if (modal === cur) {
+        cur.fileExportResult = res;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.fileExportBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-file-reveal-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "sync" || modal.fileExportResult?.downloadId == null) return;
+    await invoke("reveal_downloaded_file", {
+      downloadId: modal.fileExportResult.downloadId,
+    }).catch(() => {});
+  });
+
+  document.querySelector("#sync-file-download-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || !modal.fileExportResult) return;
+    const res = modal.fileExportResult;
+    const blob = new Blob([res.bundleJson], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  document.querySelector("#sync-file-copy-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || !cur.fileExportResult) return;
+    try {
+      await navigator.clipboard.writeText(cur.fileExportResult.bundleJson);
+      cur.copyHint = t("已复制密文备份内容");
+    } catch {
+      cur.copyHint = t("复制失败，请点击保存 .maam 文件");
+    }
+    render();
+  });
+
+  document.querySelector("#sync-file-import-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.fileImportBusy) return;
+    cur.fileImportBusy = true;
+    cur.error = undefined;
+    cur.importSummary = null;
+    render();
+    try {
+      const res = await invoke<ImportSyncBundleResponse>("import_sync_bundle", {
+        bundleJson: cur.fileImportJsonDraft,
+        passphrase: cur.fileImportPassDraft,
+        includeProxy: cur.includeProxy,
+      });
+      snapshot = res.snapshot;
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.importSummary = res.summary;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.fileImportBusy = false;
+        render();
+      }
+    }
+  });
+
+  const defaultProxyPoolSourceTab = (pool?: ProxyPool): "sub" | "manual" => {
+    if (isMobilePlatform(state.platform)) return "manual";
+    if (!pool) return "sub";
+    const hasSub =
+      (pool.subscriptionNodes?.length ?? 0) > 0 || Boolean(pool.subscriptionUrl?.trim());
+    if (hasSub || pool.proxies.length === 0) return "sub";
+    return "manual";
+  };
+
+  const openProxyPoolModal = async () => {
+    const pools = state.proxyPools ?? [];
+    const firstPool: ProxyPool | undefined = pools[0];
+    const selectedAccounts = firstPool
+      ? state.accounts
+          .filter((a) => a.proxyPoolId === firstPool.id)
+          .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
+      : [];
+    const relayCfg = state.settings.relayProxy;
+    await setModal({
+      kind: "proxy-pool",
+      poolId: firstPool ? firstPool.id : null,
+      nameDraft: firstPool ? firstPool.name : t("默认代理池"),
+      proxiesDraft: firstPool ? firstPool.proxies.join("\n") : "",
+      timezoneDraft: firstPool?.timezone ?? "",
+      bypassTunDraft: firstPool?.bypassTun ?? true,
+      selectedAccounts,
+      sourceTab: defaultProxyPoolSourceTab(firstPool),
+      subUrlDraft: firstPool?.subscriptionUrl ?? "",
+      subFilterDraft: firstPool?.nodeFilter ?? "",
+      subNodes: (firstPool?.subscriptionNodes ?? []).map((n) => ({ ...n })),
+      relayEnabledDraft: Boolean(relayCfg?.enabled),
+      relayPoolIdDraft: relayCfg?.poolId ?? "",
+      relayNodeIdDraft: relayCfg?.nodeId ?? "",
+      relayManualUrlDraft: relayCfg?.manualUrl ?? "",
+      relayBypassTunDraft: relayCfg?.bypassTun ?? true,
+    });
+  };
+
+  document.querySelector("#proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
+  document.querySelector("#settings-open-proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
+
+  if (modal.kind === "proxy-pool") {
+    document.querySelector<HTMLInputElement>("#relay-enabled-checkbox")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
+      modal.relayEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
+      modal.relayError = undefined;
+      modal.relaySavedMsg = undefined;
+      render();
+    });
+    document.querySelector<HTMLSelectElement>("#relay-pool-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
+      modal.relayPoolIdDraft = (ev.currentTarget as HTMLSelectElement).value;
+      modal.relayNodeIdDraft = "";
+      modal.relayError = undefined;
+      modal.relaySavedMsg = undefined;
+      render();
+    });
+    document.querySelector<HTMLSelectElement>("#relay-node-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
+      modal.relayNodeIdDraft = (ev.currentTarget as HTMLSelectElement).value;
+      modal.relayError = undefined;
+      modal.relaySavedMsg = undefined;
+    });
+    document.querySelector<HTMLInputElement>("#relay-manual-url-input")?.addEventListener("input", (ev) => {
+      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
+      modal.relayManualUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+      modal.relayError = undefined;
+      modal.relaySavedMsg = undefined;
+    });
+    document.querySelector<HTMLInputElement>("#relay-bypass-tun-checkbox")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool" || modal.relaySaving) return;
+      modal.relayBypassTunDraft = (ev.currentTarget as HTMLInputElement).checked;
+      modal.relayError = undefined;
+      modal.relaySavedMsg = undefined;
+    });
+    document.querySelector("#relay-save-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.relaySaving) return;
+      cur.relaySaving = true;
+      cur.relayError = undefined;
+      cur.relaySavedMsg = undefined;
+      render();
+      try {
+        const nextState = await invoke<ManagerSnapshot>("update_relay_proxy_settings", {
+          enabled: cur.relayEnabledDraft,
+          poolId: cur.relayPoolIdDraft.trim() || null,
+          nodeId: cur.relayPoolIdDraft.trim() ? (cur.relayNodeIdDraft.trim() || null) : null,
+          manualUrl: cur.relayPoolIdDraft.trim() ? null : (cur.relayManualUrlDraft.trim() || null),
+          bypassTun: cur.relayBypassTunDraft,
+        });
+        snapshot = nextState;
+        if (modal === cur) {
+          cur.relaySavedMsg = t("全局前置线路已保存");
+        }
+      } catch (err) {
+        if (modal === cur) {
+          cur.relayError = String(err);
+        }
+      } finally {
+        cur.relaySaving = false;
+        if (modal === cur) {
+          render();
+        }
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-select-pool]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (modal.kind !== "proxy-pool" || modal.saving || modal.subFetching) return;
+        const pid = btn.dataset.selectPool;
+        const found = (state.proxyPools ?? []).find((p) => p.id === pid);
+        if (!found) return;
+        modal = {
+          kind: "proxy-pool",
+          poolId: found.id,
+          nameDraft: found.name,
+          proxiesDraft: found.proxies.join("\n"),
+          timezoneDraft: found.timezone ?? "",
+          bypassTunDraft: found.bypassTun ?? true,
+          selectedAccounts: state.accounts
+            .filter((a) => a.proxyPoolId === found.id)
+            .map((a) => ({ providerId: a.providerId, uuid: a.uuid })),
+          sourceTab: defaultProxyPoolSourceTab(found),
+          subUrlDraft: found.subscriptionUrl ?? "",
+          subFilterDraft: found.nodeFilter ?? "",
+          subNodes: (found.subscriptionNodes ?? []).map((n) => ({ ...n })),
+          relayEnabledDraft: modal.relayEnabledDraft,
+          relayPoolIdDraft: modal.relayPoolIdDraft,
+          relayNodeIdDraft: modal.relayNodeIdDraft,
+          relayManualUrlDraft: modal.relayManualUrlDraft,
+          relayBypassTunDraft: modal.relayBypassTunDraft,
+          relaySavedMsg: modal.relaySavedMsg,
+        };
+        render();
+      });
+    });
+
+    document.querySelector("#pool-new-tab-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || modal.saving || modal.subFetching) return;
+      modal = {
+        kind: "proxy-pool",
+        poolId: null,
+        nameDraft: t("代理池 {0}", (state.proxyPools ?? []).length + 1),
+        proxiesDraft: "",
+        timezoneDraft: "",
+        bypassTunDraft: true,
+        selectedAccounts: [],
+        sourceTab: defaultProxyPoolSourceTab(),
+        subUrlDraft: "",
+        subFilterDraft: "",
+        subNodes: [],
+        relayEnabledDraft: modal.relayEnabledDraft,
+        relayPoolIdDraft: modal.relayPoolIdDraft,
+        relayNodeIdDraft: modal.relayNodeIdDraft,
+        relayManualUrlDraft: modal.relayManualUrlDraft,
+        relayBypassTunDraft: modal.relayBypassTunDraft,
+        relaySavedMsg: modal.relaySavedMsg,
+      };
+      render();
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-pool-source-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (modal.kind !== "proxy-pool" || modal.saving || modal.testing || modal.subFetching) {
+          return;
+        }
+        const tab = btn.dataset.poolSourceTab === "manual" ? "manual" : "sub";
+        if (modal.sourceTab === tab) return;
+        modal.sourceTab = tab;
+        modal.error = undefined;
+        render();
+      });
+    });
+
+    document.querySelector<HTMLInputElement>("#pool-sub-url-input")?.addEventListener("input", (ev) => {
+      if (modal.kind === "proxy-pool") {
+        modal.subUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+        modal.subError = undefined;
+        modal.error = undefined;
+      }
+    });
+    document.querySelector<HTMLInputElement>("#pool-sub-filter-input")?.addEventListener("input", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.subFilterDraft = (ev.currentTarget as HTMLInputElement).value;
+      render();
+    });
+    document.querySelector("#pool-sub-fetch-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.subFetching || cur.saving || cur.testing) return;
+      const source = cur.subUrlDraft.trim();
+      if (!source) {
+        cur.subError = t("请先输入订阅链接或分享节点内容");
+        render();
+        return;
+      }
+      cur.subFetching = true;
+      cur.subError = undefined;
+      cur.error = undefined;
+      render();
+      try {
+        const fetched = await invoke<SubscriptionNode[]>("fetch_subscription_nodes", { source });
+        const terms = cur.subFilterDraft
+          .split(/[|,，\s]+/)
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        const mapped = fetched.map((n, idx) => ({
+          ...n,
+          enabled:
+            terms.length > 0
+              ? terms.some((t) => n.name.toLowerCase().includes(t))
+              : idx < 40,
+        }));
+        if (modal === cur) {
+          cur.subNodes = mapped;
+          cur.subTestMap = undefined;
+        }
+      } catch (err) {
+        if (modal === cur) cur.subError = String(err);
+      } finally {
+        if (modal === cur) {
+          cur.subFetching = false;
+          render();
+        }
+      }
+    });
+    document.querySelector("#pool-sub-select-matched-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      const terms = modal.subFilterDraft
+        .split(/[|,，\s]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      modal.subNodes = modal.subNodes.map((n) => ({
+        ...n,
+        enabled:
+          terms.length === 0 || terms.some((t) => n.name.toLowerCase().includes(t)),
+      }));
+      render();
+    });
+    document.querySelector("#pool-sub-select-all-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.subNodes = modal.subNodes.map((n) => ({ ...n, enabled: true }));
+      render();
+    });
+    document.querySelector("#pool-sub-clear-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.subNodes = modal.subNodes.map((n) => ({ ...n, enabled: false }));
+      render();
+    });
+    document.querySelector("#pool-sub-keep-ok-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      const map = modal.subTestMap ?? {};
+      modal.subNodes = modal.subNodes.map((n) => ({
+        ...n,
+        enabled: Boolean(map[n.id]?.ok),
+      }));
+      render();
+    });
+    document.querySelector("#pool-sub-sort-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      const map = modal.subTestMap ?? {};
+      const rank = (n: SubscriptionNode) => {
+        const r = map[n.id];
+        if (!r) return Number.MAX_SAFE_INTEGER;
+        if (!r.ok) return Number.MAX_SAFE_INTEGER - 1;
+        return r.latencyMs;
+      };
+      modal.subNodes = [...modal.subNodes].sort((a, b) => rank(a) - rank(b));
+      render();
+    });
+    document.querySelectorAll<HTMLInputElement>("[data-sub-node-id]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (modal.kind !== "proxy-pool") return;
+        const nid = cb.dataset.subNodeId;
+        const node = modal.subNodes.find((n) => n.id === nid);
+        if (node) {
+          node.enabled = cb.checked;
+        }
+        render();
+      });
+    });
+
+    document.querySelector<HTMLInputElement>("#pool-name-input")?.addEventListener("input", (e) => {
+      if (modal.kind === "proxy-pool") {
+        modal.nameDraft = (e.currentTarget as HTMLInputElement).value;
+      }
+    });
+    document.querySelector<HTMLTextAreaElement>("#pool-proxies-input")?.addEventListener("input", (e) => {
+      if (modal.kind === "proxy-pool") {
+        modal.proxiesDraft = (e.currentTarget as HTMLTextAreaElement).value;
+        modal.testResults = undefined;
+        const cntEl = document.querySelector("#pool-manual-count");
+        if (cntEl) {
+          const cnt = modal.proxiesDraft
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter((s) => s && !s.startsWith("#")).length;
+          cntEl.textContent = `(${cnt})`;
+        }
+      }
+    });
+    document.querySelector<HTMLInputElement>("#pool-timezone-input")?.addEventListener("input", (e) => {
+      if (modal.kind === "proxy-pool") {
+        modal.timezoneDraft = (e.currentTarget as HTMLInputElement).value;
+      }
+    });
+    document
+      .querySelector<HTMLInputElement>("#pool-bypass-tun-checkbox")
+      ?.addEventListener("change", (e) => {
+        if (modal.kind === "proxy-pool") {
+          modal.bypassTunDraft = (e.currentTarget as HTMLInputElement).checked;
+        }
+      });
+    document.querySelectorAll<HTMLButtonElement>("[data-pool-timezone-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (modal.kind !== "proxy-pool") return;
+        modal.timezoneDraft = btn.dataset.poolTimezonePreset ?? "";
+        render();
+      });
+    });
+
+    document.querySelector("#pool-select-all-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.selectedAccounts = state.accounts.map((a) => ({
+        providerId: a.providerId,
+        uuid: a.uuid,
+      }));
+      render();
+    });
+    document.querySelector("#pool-select-unassigned-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.selectedAccounts = state.accounts
+        .filter((a) => !a.proxyPoolId && !a.proxyUrl)
+        .map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
+      render();
+    });
+    document.querySelector("#pool-clear-select-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.selectedAccounts = [];
+      render();
+    });
+
+    document.querySelectorAll<HTMLInputElement>("[data-pool-account-uuid]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (modal.kind !== "proxy-pool") return;
+        const uuid = cb.dataset.poolAccountUuid ?? "";
+        const pid = (cb.dataset.poolAccountProvider as ProviderId) || provider.id;
+        const key: AccountKey = { providerId: pid, uuid };
+        if (cb.checked) {
+          if (!modal.selectedAccounts.some((k) => k.providerId === key.providerId && k.uuid === key.uuid)) {
+            modal.selectedAccounts = [...modal.selectedAccounts, key];
+          }
+        } else {
+          modal.selectedAccounts = modal.selectedAccounts.filter(
+            (k) => !(k.providerId === key.providerId && k.uuid === key.uuid)
+          );
+        }
+        render();
+      });
+    });
+
+    document.querySelector("#pool-test-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.testing || cur.subFetching) return;
+      const targetTab: "sub" | "manual" = isMobilePlatform(state.platform) ? "manual" : cur.sourceTab;
+      if (targetTab === "sub") {
+        if (!cur.subNodes.some((n) => n.enabled)) {
+          cur.subError = t("请先勾选至少 1 个订阅节点");
+          render();
+          return;
+        }
+      } else {
+        const lines = cur.proxiesDraft
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter((s) => s && !s.startsWith("#"));
+        if (lines.length === 0) {
+          cur.error = t("请先输入至少一条代理地址");
+          render();
+          return;
+        }
+      }
+      const targetProviderId = resolveProxyPoolTestProviderId(
+        cur.selectedAccounts,
+        provider.id,
+        targetTab === "sub",
+        state.providers
+      );
+      cur.testing = true;
+      cur.error = undefined;
+      if (targetTab === "sub") {
+        cur.subError = undefined;
+      }
+      render();
+      try {
+        if (targetTab === "sub") {
+          const res = await invoke<ProxyPoolNodeTestResult[]>("test_proxy_pool", {
+            providerId: targetProviderId,
+            rawProxies: [],
+            subscriptionNodes: cur.subNodes,
+            bypassTun: cur.bypassTunDraft,
+          });
+          if (modal === cur) {
+            const nextMap: Record<string, ProxyPoolSubLatency> = {};
+            for (const r of res) {
+              if (r.nodeId) {
+                nextMap[r.nodeId] = {
+                  ok: r.ok,
+                  latencyMs: r.latencyMs,
+                  message: r.message,
+                };
+              }
+            }
+            cur.subTestMap = nextMap;
+          }
+        } else {
+          const lines = cur.proxiesDraft.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          const res = await invoke<ProxyPoolNodeTestResult[]>("test_proxy_pool", {
+            providerId: targetProviderId,
+            rawProxies: lines,
+            subscriptionNodes: null,
+            bypassTun: cur.bypassTunDraft,
+          });
+          if (modal === cur) {
+            cur.testResults = res;
+          }
+        }
+      } catch (err) {
+        if (modal === cur) {
+          if (targetTab === "sub") {
+            cur.subError = String(err);
+          } else {
+            cur.error = String(err);
+          }
+        }
+      } finally {
+        if (modal === cur) {
+          cur.testing = false;
+          render();
+        }
+      }
+    });
+
+    document.querySelector("#pool-delete-btn")?.addEventListener("click", async () => {
+      if (modal.kind !== "proxy-pool" || !modal.poolId || modal.saving) return;
+      modal.saving = true;
+      render();
+      const ok = await callCommand("delete_proxy_pool", { poolId: modal.poolId });
+      if (ok) {
+        await setModal({ kind: "none" });
+      } else if (modal.kind === "proxy-pool") {
+        modal.saving = false;
+        render();
+      }
+    });
+  }
+
+  const handleSmartSwitchProvider = async (targetPid: ProviderId) => {
+    if (modal.kind !== "none" || state.conflicts.length > 0) return;
+    const candidates = state.accounts.filter((a) => a.providerId === targetPid);
+    if (candidates.length === 0) return;
+    const ranked = [...candidates]
+      .filter((a) => scoreAccountAvailability(a, findAccountPageError(state, a)).available)
+      .sort((a, b) => compareAccountAvailability(a, b, state));
+    const best = ranked[0];
+    if (!best) {
+      if (snapshot) {
+        snapshot = { ...snapshot, notice: t("暂无可用在线账号，请先登录或等待同步") };
+        rerenderPreservingScroll();
+      }
+      return;
+    }
+    if (isSameKey(state.activeAccount, best)) {
+      if (snapshot) {
+        snapshot = {
+          ...snapshot,
+          notice: t("当前账号已是可用余量最多的账号"),
+        };
+        rerenderPreservingScroll();
+      }
+      return;
+    }
+    const alreadyWarm = state.warmAccounts.some(
+      (k) => k.providerId === best.providerId && k.uuid === best.uuid
+    );
+    await callCommand(
+      "switch_account",
+      { providerId: best.providerId, uuid: best.uuid },
+      alreadyWarm ? null : { providerId: best.providerId, uuid: best.uuid }
+    );
+  };
+
+  document.querySelector("#smart-switch-btn")?.addEventListener("click", async () => {
+    await handleSmartSwitchProvider(provider.id);
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-smart-switch-provider]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const targetPid = (btn.dataset.smartSwitchProvider as ProviderId) || provider.id;
+      await handleSmartSwitchProvider(targetPid);
+    });
+  });
+
+  document.querySelector("#sort-quota-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "none" || state.conflicts.length > 0) return;
+    const candidates = state.accounts.filter((a) => a.providerId === provider.id);
+    if (candidates.length <= 1) return;
+    const sorted = [...candidates].sort((a, b) => compareAccountAvailability(a, b, state));
+    const orderedUuids = sorted.map((a) => a.uuid);
+    const changed = orderedUuids.some((u, idx) => u !== candidates[idx].uuid);
+    if (!changed) {
+      if (snapshot) {
+        snapshot = {
+          ...snapshot,
+          notice: t("当前已是按可用余量降序排列"),
+        };
+        rerenderPreservingScroll();
+      }
+      return;
+    }
+    await callCommand("reorder_accounts", {
+      providerId: provider.id,
+      orderedUuids,
+    });
+  });
+
+  const openOfficial = async () => {
+    await callCommand("open_official_site", { providerId: provider.id });
+  };
+  document.querySelector("#open-site-btn")?.addEventListener("click", openOfficial);
+  document.querySelector("#stage-open-site-btn")?.addEventListener("click", openOfficial);
+
+  document.querySelector("#sync-all-btn")?.addEventListener("click", async () => {
+    const btn = document.querySelector("#sync-all-btn");
+    btn?.classList.add("spinning");
+    try {
+      await callCommand("trigger_quota_sync");
+    } finally {
+      setTimeout(() => btn?.classList.remove("spinning"), 650);
+    }
+  });
+
+  const openAddModal = async () => {
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+  };
+  document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
+  document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
+
+  const cueAuthModal = modal.kind === "cue-auth" ? modal : null;
+  const activeDirectTarget = (() => {
+    if (cueAuthModal) {
+      const pid = cueAuthModal.providerId ?? "cue";
+      if (pid === "api" || pid === "cli") {
+        const ext = (state.externalAgents ?? []).find((e) => e.id === cueAuthModal.uuid);
+        return ext
+          ? {
+              providerId: pid as ProviderId,
+              uuid: ext.id,
+              displayName: ext.name,
+              isExternal: true,
+              externalAgent: ext,
+            }
+          : null;
+      }
+      const acc = state.accounts.find((a) => a.providerId === pid && a.uuid === cueAuthModal.uuid);
+      return acc
+        ? {
+            providerId: acc.providerId,
+            uuid: acc.uuid,
+            displayName: acc.alias,
+            isExternal: false,
+            account: acc,
+          }
+        : null;
+    }
+    if (!state.activeAccount) return null;
+    if (state.activeAccount.providerId === "api" || state.activeAccount.providerId === "cli") {
+      const ext = (state.externalAgents ?? []).find((e) => e.id === state.activeAccount?.uuid);
+      return ext
+        ? {
+            providerId: state.activeAccount.providerId,
+            uuid: ext.id,
+            displayName: ext.name,
+            isExternal: true,
+            externalAgent: ext,
+          }
+        : null;
+    }
+    const candidate = state.accounts.find(
+      (a) =>
+        a.providerId === state.activeAccount?.providerId &&
+        a.uuid === state.activeAccount?.uuid
+    );
+    if (!candidate) return null;
+    if (candidate.providerId === "cue" || candidate.providerId === "xiaodou" || usesNativeDirectStage(candidate) || usesRelayDirectStage(candidate, state)) {
+      return {
+        providerId: candidate.providerId,
+        uuid: candidate.uuid,
+        displayName: candidate.alias,
+        isExternal: false,
+        account: candidate,
+      };
+    }
+    return null;
+  })();
+
+  if (activeDirectTarget) {
+    const activeCueUuid = activeDirectTarget.uuid;
+    const activeDirectPid = activeDirectTarget.providerId;
+    // GEN-28: relay chats route sends / mode-switch through the
+    // relay commands instead of the native direct ones.
+    const relayDirectActive = usesRelayDirectStage(activeDirectTarget.account, state);
+    const activeDraftKey = `${activeDirectPid}:${activeCueUuid}`;
+    const runCueStageAction = async (fn: () => Promise<void>) => {
+      if (cueStageBusy) return;
+      cueStageBusy = true;
+      cueStageError = "";
+      rerenderPreservingScroll();
+      try {
+        await fn();
+      } catch (err) {
+        cueStageError = String(err);
+      } finally {
+        cueStageBusy = false;
+        rerenderPreservingScroll();
+      }
+    };
+
+    document.querySelector("#direct-search-toggle-btn")?.addEventListener("click", () => {
+      directSearchOpen = !directSearchOpen;
+      if (!directSearchOpen) {
+        directSearchQuery = "";
+      }
+      rerenderPreservingScroll();
+      if (directSearchOpen) {
+        document.querySelector<HTMLInputElement>("#direct-search-input")?.focus();
+      }
+    });
+    document.querySelector<HTMLInputElement>("#direct-search-input")?.addEventListener("input", (ev) => {
+      directSearchQuery = (ev.currentTarget as HTMLInputElement).value;
+      rerenderPreservingScroll();
+    });
+    document.querySelector("#direct-search-clear-btn")?.addEventListener("click", () => {
+      directSearchOpen = false;
+      directSearchQuery = "";
+      rerenderPreservingScroll();
+    });
+    document.querySelector("#direct-export-md-btn")?.addEventListener("click", () => {
+      const chat = (state.cueDirectChats ?? []).find(
+        (c) => (c.providerId ?? "cue") === activeDirectPid && c.accountUuid === activeCueUuid
+      );
+      if (!chat || chat.messages.length === 0) return;
+      void exportConversationMarkdown(
+        t("{0}-对话记录.md", activeDirectTarget.displayName),
+        t("{0} 单聊记录", activeDirectTarget.displayName),
+        chat.messages,
+        (err) => {
+          cueStageError = err;
+          rerenderPreservingScroll();
+        }
+      );
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-copy-direct-msg-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mid = btn.dataset.copyDirectMsgId;
+        const chat = (state.cueDirectChats ?? []).find(
+          (c) => (c.providerId ?? "cue") === activeDirectPid && c.accountUuid === activeCueUuid
+        );
+        const msg = chat?.messages.find((m) => m.id === mid);
+        if (msg?.content) {
+          void copyTextWithFlash(msg.content, btn);
+        }
+      });
+    });
+    document.querySelector("#ext-direct-edit-btn")?.addEventListener("click", async () => {
+      if (activeDirectTarget.externalAgent) {
+        await openExternalAgentsModal(activeDirectTarget.externalAgent);
+      }
+    });
+
+    const readFileBase64 = (file: File): Promise<{ dataUrl: string; base64: string }> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === "string" ? reader.result : "";
+          const comma = dataUrl.indexOf(",");
+          resolve({
+            dataUrl,
+            base64: comma >= 0 ? dataUrl.slice(comma + 1) : "",
+          });
+        };
+        reader.onerror = () => reject(reader.error ?? new Error("read_failed"));
+        reader.readAsDataURL(file);
+      });
+
+    const appendDirectFiles = async (files: FileList | File[] | null) => {
+      if (!files || files.length === 0) return;
+      const canBinary = activeDirectPid === "hark" || activeDirectPid === "muse" || relayDirectActive;
+      const maxSize = relayDirectActive ? 4 * 1024 * 1024 : canBinary ? 8 * 1024 * 1024 : 60 * 1024;
+      const current = directAttachedFiles[activeDraftKey] ?? [];
+      for (const file of Array.from(files)) {
+        if (current.length >= 3) {
+          cueStageError = t("单次最多附加 3 个文件");
+          break;
+        }
+        if (relayDirectActive) {
+          // GEN-28: relay attachments go through the Gemini web
+          // page's file input — images only, max 4 MB.
+          const relayMime = (file.type || "").trim();
+          if (!relayMime.startsWith("image/")) {
+            cueStageError = t("Lampiran relay hanya mendukung foto");
+            continue;
+          }
+          if (file.size > maxSize) {
+            cueStageError = t("Foto terlalu besar untuk relay (maks 4 MB)");
+            continue;
+          }
+        }
+        if (file.size > maxSize) {
+          cueStageError = t("文件「{0}」超过 {1} 限制", file.name, canBinary ? "8MB" : "60KB");
+          continue;
+        }
+        const mime = (file.type || "application/octet-stream").trim();
+        const isImg = mime.startsWith("image/");
+        try {
+          if (isImg && canBinary) {
+            const { dataUrl, base64 } = await readFileBase64(file);
+            current.push({
+              name: file.name || `image-${Date.now()}.png`,
+              mimeType: mime,
+              size: file.size,
+              isBinary: true,
+              dataBase64: base64,
+              previewDataUrl: file.size <= 4 * 1024 * 1024 ? dataUrl : undefined,
+            });
+            continue;
+          }
+          if (file.size <= 60 * 1024 && !isImg) {
+            const text = await file.text();
+            if (!text.includes("\u0000")) {
+              current.push({
+                name: file.name,
+                mimeType: mime,
+                size: file.size,
+                isBinary: false,
+                textContent: text,
+              });
+              continue;
+            }
+          }
+          if (!canBinary) {
+            cueStageError = t("「{0}」为二进制文件，当前仅支持代码/文本附件", file.name);
+            continue;
+          }
+          const { base64 } = await readFileBase64(file);
+          current.push({
+            name: file.name || `file-${Date.now()}.bin`,
+            mimeType: mime,
+            size: file.size,
+            isBinary: true,
+            dataBase64: base64,
+          });
+        } catch {
+          cueStageError = t("读取文件「{0}」失败", file.name);
+        }
+      }
+      directAttachedFiles[activeDraftKey] = current;
+      rerenderPreservingScroll();
+    };
+    document.querySelector("#direct-attach-btn")?.addEventListener("click", () => {
+      document.querySelector<HTMLInputElement>("#direct-file-input")?.click();
+    });
+    document.querySelector<HTMLInputElement>("#direct-file-input")?.addEventListener("change", (ev) => {
+      const input = ev.currentTarget as HTMLInputElement;
+      void appendDirectFiles(input.files);
+      input.value = "";
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-remove-attach-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.removeAttachIdx ?? "-1");
+        const arr = directAttachedFiles[activeDraftKey] ?? [];
+        if (idx >= 0 && idx < arr.length) {
+          arr.splice(idx, 1);
+          directAttachedFiles[activeDraftKey] = arr;
+          rerenderPreservingScroll();
+        }
+      });
+    });
+
+    document.querySelector("#cue-browser-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_cue_browser_login", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#cue-open-ext-btn")?.addEventListener("click", async () => {
+      try {
+        await invoke<void>("open_external_url", {
+          url: "https://cue.im/login",
+        });
+      } catch (err) {
+        cueStageError = String(err);
+        rerenderPreservingScroll();
+      }
+    });
+
+    const cueTokenInput = document.querySelector<HTMLTextAreaElement>("#cue-token-input");
+    cueTokenInput?.addEventListener("input", () => {
+      cueTokenDraft = cueTokenInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#cue-import-token-btn")?.addEventListener("click", () => {
+      const raw = cueTokenDraft.trim();
+      if (!raw) {
+        cueStageError = t("请先粘贴 Cue Token、回调链接或 Cookie");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("import_cue_token_or_cookies", {
+          uuid: activeCueUuid,
+          rawInput: raw,
+        });
+        cueTokenDraft = "";
+        cueShowTokenPaste = false;
+      });
+    });
+
+    document.querySelector("#cue-toggle-paste-btn")?.addEventListener("click", () => {
+      cueShowTokenPaste = !cueShowTokenPaste;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector("#cue-refresh-status-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        if (activeDirectPid === "cue") {
+          snapshot = await invoke<ManagerSnapshot>("refresh_cue_account_status", {
+            uuid: activeCueUuid,
+          });
+        } else {
+          snapshot = await invoke<ManagerSnapshot>("reload_account", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+          });
+        }
+      });
+    });
+
+    const switchBackToWebView = async () => {
+      if (modal.kind === "cue-auth") {
+        await setModal({ kind: "none" });
+      }
+      await runCueStageAction(async () => {
+        if (relayDirectActive) {
+          snapshot = await invoke<ManagerSnapshot>("set_relay_direct_enabled", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            enabled: false,
+          });
+        } else {
+          snapshot = await invoke<ManagerSnapshot>("set_account_lightweight_chat", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            enabled: false,
+          });
+        }
+      });
+    };
+
+    document.querySelector("#direct-switch-webview-btn")?.addEventListener("click", () => {
+      void switchBackToWebView();
+    });
+    document.querySelectorAll<HTMLButtonElement>(".direct-switch-webview-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void switchBackToWebView();
+      });
+    });
+
+    const cancelDirectMsg = (msgId: string) => {
+      if (!msgId) return;
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("cancel_direct_message", {
+          providerId: activeDirectPid,
+          uuid: activeCueUuid,
+          msgId,
+        });
+      });
+    };
+    document.querySelector("#cue-direct-stop-btn")?.addEventListener("click", (ev) => {
+      const msgId = (ev.currentTarget as HTMLButtonElement).dataset.stopMsgId ?? "";
+      cancelDirectMsg(msgId);
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-direct-cancel-msg-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cancelDirectMsg(btn.dataset.directCancelMsgId ?? "");
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-direct-retry-msg-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const msgId = btn.dataset.directRetryMsgId ?? "";
+        if (!msgId) return;
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("retry_direct_message", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            msgId,
+          });
+        });
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-approve-msg-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const msgId = btn.dataset.approveMsgId ?? "";
+        const decision = btn.dataset.approveDecision ?? "";
+        if (!msgId || !decision) return;
+        const allowed = btn.dataset.approveAllowed !== "0";
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("resolve_direct_approval", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            msgId,
+            decision,
+          });
+          // GEN-17: the resolve succeeded (a throw lands in
+          // runCueStageAction's error path instead) — remember the
+          // outcome so the in-chat card settles into its decided
+          // state once the snapshot drops the pending approval.
+          hiveRecordApprovalOutcome(activeDirectPid, activeCueUuid, msgId, allowed);
+        });
+      });
+    });
+
+    document.querySelector("#cue-goto-group-btn")?.addEventListener("click", async () => {
+      if (modal.kind === "cue-auth") {
+        await setModal({ kind: "none" });
+      }
+      if (isMobilePlatform(state.platform)) {
+        mobileTab = "messages";
+        mobileGroupListOpen = true;
+      }
+      viewMode = "groups";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector("#cue-cancel-waiting-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("cancel_cue_browser_waiting", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#cue-toggle-paste-btn-close")?.addEventListener("click", () => {
+      cueShowTokenPaste = false;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector("#cue-logout-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("logout_cue_account", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#cue-sync-agents-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("sync_cue_agents", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#cue-toggle-role-form-btn")?.addEventListener("click", () => {
+      cueRoleComposerOpen = !cueRoleComposerOpen;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector("#cue-role-cancel-btn")?.addEventListener("click", () => {
+      cueRoleComposerOpen = false;
+      cueRoleNameDraft = "";
+      cueRoleSessionDraft = "";
+      cueRolePromptDraft = "";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector<HTMLInputElement>("#cue-role-name-input")?.addEventListener("input", (ev) => {
+      cueRoleNameDraft = (ev.currentTarget as HTMLInputElement).value;
+    });
+    document.querySelector<HTMLSelectElement>("#cue-role-session-select")?.addEventListener("change", (ev) => {
+      cueRoleSessionDraft = (ev.currentTarget as HTMLSelectElement).value;
+    });
+    document.querySelector<HTMLTextAreaElement>("#cue-role-prompt-input")?.addEventListener("input", (ev) => {
+      cueRolePromptDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    });
+
+    document.querySelector("#cue-role-save-btn")?.addEventListener("click", () => {
+      const roleName = cueRoleNameDraft.trim();
+      if (!roleName) {
+        cueStageError = t("角色名称不能为空");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("save_cue_custom_role", {
+          uuid: activeCueUuid,
+          roleId: null,
+          name: roleName,
+          sessionUid: cueRoleSessionDraft.trim() || null,
+          rolePrompt: cueRolePromptDraft.trim() || null,
+        });
+        cueRoleComposerOpen = false;
+        cueRoleNameDraft = "";
+        cueRoleSessionDraft = "";
+        cueRolePromptDraft = "";
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-select-cue-agent]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const agentUid = btn.dataset.selectCueAgent;
+        if (!agentUid) return;
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("select_cue_agent", {
+            uuid: activeCueUuid,
+            agentUid,
+          });
+        });
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-delete-cue-role]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const roleId = btn.dataset.deleteCueRole;
+        if (!roleId) return;
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("delete_cue_custom_role", {
+            uuid: activeCueUuid,
+            roleId,
+          });
+        });
+      });
+    });
+
+    document.querySelector("#xiaodou-logout-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        clearXiaodouAuthDrafts();
+        snapshot = await invoke<ManagerSnapshot>("logout_xiaodou_account", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-xiaodou-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.xiaodouTab as "sms" | "qr" | "cookie" | undefined;
+        if (!tab || xiaodouLoginTab === tab) return;
+        xiaodouLoginTab = tab;
+        cueStageError = "";
+        rerenderPreservingScroll();
+      });
+    });
+
+    document.querySelector("#xiaodou-sso-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("open_xiaodou_sso_login", {
+          uuid: activeCueUuid,
+        });
+        xiaodouSmsHint = t("已打开小豆官方认证窗口，完成手机号验证码登录后将自动同步");
+      });
+    });
+
+    document.querySelector("#xiaodou-check-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("check_xiaodou_login_status", {
+          uuid: activeCueUuid,
+        });
+        const synced = snapshot.accounts.find(
+          (a) => a.providerId === "xiaodou" && a.uuid === activeCueUuid
+        );
+        if (synced?.authState === "authenticated") {
+          clearXiaodouAuthDrafts();
+        }
+      });
+    });
+
+    document.querySelector("#xiaodou-qr-refresh-btn")?.addEventListener("click", () => {
+      void loadXiaodouQrCode(activeCueUuid);
+    });
+
+    const xdCookieInput = document.querySelector<HTMLTextAreaElement>("#xiaodou-cookie-input");
+    xdCookieInput?.addEventListener("input", () => {
+      xiaodouCookieDraft = xdCookieInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#xiaodou-import-cookie-btn")?.addEventListener("click", () => {
+      const raw = xiaodouCookieDraft.trim();
+      if (!raw) {
+        cueStageError = t("请先粘贴包含 sessionid / sid_tt 的 Cookie");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
+          providerId: "xiaodou",
+          uuid: activeCueUuid,
+          rawCookies: raw,
+        });
+        clearXiaodouAuthDrafts();
+      });
+    });
+
+    document.querySelector("#dot-browser-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_dot_browser_login", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#dot-cancel-waiting-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("cancel_dot_browser_login", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#dot-copy-oauth-url-btn")?.addEventListener("click", async () => {
+      const url = snapshot?.dotOauthAuthorizeUrl;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        if (snapshot) {
+          snapshot = { ...snapshot, notice: t("已复制 OpenAI 授权链接，可粘贴到无痕窗口登录") };
+          rerenderPreservingScroll();
+        }
+      } catch (err) {
+        cueStageError = String(err);
+        rerenderPreservingScroll();
+      }
+    });
+
+    document.querySelector("#dot-toggle-paste-btn")?.addEventListener("click", () => {
+      dotShowManualPaste = !dotShowManualPaste;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    const dotCallbackInput = document.querySelector<HTMLTextAreaElement>("#dot-callback-input");
+    dotCallbackInput?.addEventListener("input", () => {
+      dotCallbackDraft = dotCallbackInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#dot-complete-callback-btn")?.addEventListener("click", () => {
+      const raw = dotCallbackDraft.trim();
+      if (!raw) {
+        cueStageError = t("请先粘贴回调 URL 或 OpenAI Access Token");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("complete_dot_oauth_callback", {
+          uuid: activeCueUuid,
+          input: raw,
+        });
+        dotCallbackDraft = "";
+        dotShowManualPaste = false;
+      });
+    });
+
+    document.querySelector("#dot-logout-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        dotCallbackDraft = "";
+        dotShowManualPaste = false;
+        snapshot = await invoke<ManagerSnapshot>("logout_dot_account", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    const cueDirectInput = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
+    const submitCueDirect = async () => {
+      if (cueDirectSending || document.querySelector("#cue-direct-stop-btn")) return;
+      const baseText = (cueDirectDrafts[activeDraftKey] ?? cueDirectInput?.value ?? "").trim();
+      const files = directAttachedFiles[activeDraftKey] ?? [];
+      if (!baseText && files.length === 0) return;
+      const textFiles = files.filter((f) => !f.isBinary && f.textContent != null);
+      const binFiles = files.filter((f) => f.isBinary && f.dataBase64);
+      const attachBlock = textFiles
+        .map((f) => {
+          const ext = f.name.includes(".") ? f.name.split(".").pop()?.toLowerCase() ?? "text" : "text";
+          return `${t("[附件: {0}]", f.name)}\n\`\`\`${ext}\n${(f.textContent ?? "").trimEnd()}\n\`\`\``;
+        })
+        .join("\n\n");
+      const text = [baseText, attachBlock].filter(Boolean).join("\n\n");
+      const uploadAttachments: DirectUploadAttachment[] = binFiles.map((f) => ({
+        name: f.name,
+        mimeType: f.mimeType,
+        dataBase64: f.dataBase64!,
+        size: f.size,
+      }));
+      const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
+      cueDirectSending = true;
+      cueStageError = "";
+      forceChatScrollBottomKeys.add(directScrollKey);
+      rerenderPreservingScroll();
+      try {
+        snapshot = await invoke<ManagerSnapshot>(
+          relayDirectActive ? "send_relay_direct_message" : "send_direct_message",
+          {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            content: text,
+            attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
+          }
+        );
+        forceChatScrollBottomKeys.add(directScrollKey);
+        cueDirectDrafts[activeDraftKey] = "";
+        directAttachedFiles[activeDraftKey] = [];
+      } catch (err) {
+        cueStageError = String(err);
+      } finally {
+        cueDirectSending = false;
+        rerenderPreservingScroll();
+      }
+    };
+
+    cueDirectInput?.addEventListener("input", () => {
+      cueDirectDrafts[activeDraftKey] = cueDirectInput.value;
+    });
+    cueDirectInput?.addEventListener("dragover", (e) => {
+      e.preventDefault();
+    });
+    cueDirectInput?.addEventListener("drop", (e) => {
+      if (e.dataTransfer?.files?.length) {
+        e.preventDefault();
+        void appendDirectFiles(e.dataTransfer.files);
+      }
+    });
+    cueDirectInput?.addEventListener("paste", (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const pasted: File[] = [];
+      if (cd.files?.length) {
+        pasted.push(...Array.from(cd.files));
+      } else if (cd.items?.length) {
+        for (const item of Array.from(cd.items)) {
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (f) pasted.push(f);
+          }
+        }
+      }
+      if (pasted.length > 0 && (activeDirectPid === "hark" || activeDirectPid === "muse" || relayDirectActive)) {
+        e.preventDefault();
+        void appendDirectFiles(pasted);
+      }
+    });
+    const cueSlashCtrl = bindSlashTemplateMenu(
+      cueDirectInput,
+      document.querySelector<HTMLElement>("#direct-slash-menu"),
+      (nextVal) => {
+        cueDirectDrafts[activeDraftKey] = nextVal;
+      }
+    );
+    cueDirectInput?.addEventListener("keydown", (e) => {
+      if (cueSlashCtrl.handleKeyDown(e)) {
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void submitCueDirect();
+      }
+    });
+    document.querySelector("#cue-direct-send-btn")?.addEventListener("click", () => {
+      void submitCueDirect();
+    });
+    // GEN-16: the widget re-ask button and the choice chips send
+    // through the exact same invoke as the composer. The text goes
+    // out exactly as composed — nothing is appended and the draft /
+    // attachments are untouched (no context injection; that behaviour
+    // stays removed).
+    const sendDirectQuickText = async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || cueDirectSending || document.querySelector("#cue-direct-stop-btn")) return;
+      const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
+      cueDirectSending = true;
+      cueStageError = "";
+      forceChatScrollBottomKeys.add(directScrollKey);
+      rerenderPreservingScroll();
+      try {
+        snapshot = await invoke<ManagerSnapshot>(
+          relayDirectActive ? "send_relay_direct_message" : "send_direct_message",
+          {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            content: text,
+          }
+        );
+        forceChatScrollBottomKeys.add(directScrollKey);
+      } catch (err) {
+        cueStageError = String(err);
+      } finally {
+        cueDirectSending = false;
+        rerenderPreservingScroll();
+      }
+    };
+    document.querySelectorAll<HTMLButtonElement>("[data-hive-widget-reask]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void sendDirectQuickText(t("请把你的选项列成编号列表，不要用组件。"));
+      });
+    });
+    // GEN-27: if the newest settled reply carries a choice-widget
+    // token, Hive issues the re-ask itself (see hiveRunWidgetAutoReask)
+    // — the button above stays as the manual fallback.
+    hiveScheduleWidgetAutoReask(activeDirectPid, activeCueUuid);
+    document.querySelectorAll<HTMLButtonElement>("[data-hive-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const choice = (btn.dataset.hiveChoice ?? "").trim();
+        if (choice) void sendDirectQuickText(choice);
+      });
+    });
+    // gen12: native voice input — recognised text lands in the
+    // composer as a draft (the input listener above persists it);
+    // never auto-sent.
+    document.querySelector("#direct-voice-btn")?.addEventListener("click", () => {
+      void (async () => {
+        try {
+          const lang = getLanguage();
+          const language = lang === "id" ? "id-ID" : lang === "zh-CN" ? "zh-CN" : "en-US";
+          const res = await invoke<{ text: string; cancelled: boolean }>(
+            "start_voice_input",
+            { language },
+          );
+          const text = (res?.text ?? "").trim();
+          if (!text || !cueDirectInput) return;
+          const start = cueDirectInput.selectionStart ?? cueDirectInput.value.length;
+          const end = cueDirectInput.selectionEnd ?? cueDirectInput.value.length;
+          const glue = start > 0 && !/\s/.test(cueDirectInput.value.charAt(start - 1)) ? " " : "";
+          cueDirectInput.setRangeText(glue + text, start, end, "end");
+          cueDirectInput.dispatchEvent(new Event("input", { bubbles: true }));
+          cueDirectInput.focus();
+        } catch {
+          hiveToast(false, t("Input suara tidak tersedia di perangkat ini"));
+        }
+      })();
+    });
+    document.querySelector("#direct-topics-toggle-btn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      directTopicsOpen = !directTopicsOpen;
+      rerenderPreservingScroll();
+    });
+    document.querySelector("#direct-topics-close-btn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      directTopicsOpen = false;
+      rerenderPreservingScroll();
+    });
+    document.querySelectorAll<HTMLElement>("[data-switch-topic-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const topicId = btn.dataset.switchTopicId;
+        if (!topicId) return;
+        directTopicsOpen = false;
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            topicId,
+          });
+        });
+      });
+    });
+    document.querySelectorAll<HTMLElement>("[data-delete-topic-id]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const topicId = btn.dataset.deleteTopicId;
+        if (!topicId) return;
+        void runCueStageAction(async () => {
+          snapshot = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            topicId,
+          });
+          if (topicId === "__current__") {
+            directTopicsOpen = false;
+          }
+        });
+      });
+    });
+    document.querySelector("#cue-direct-new-topic-btn")?.addEventListener("click", () => {
+      directTopicsOpen = false;
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("clear_direct_chat", {
+          providerId: activeDirectPid,
+          uuid: activeCueUuid,
+        });
+      });
+    });
+  }
+
+  ensureXiaodouQrLifecycle(activeDirectTarget);
+
+  const activeHarkUuid =
+    provider.id === "hark" && state.activeAccount?.providerId === "hark"
+      ? state.activeAccount.uuid
+      : null;
+
+  if (activeHarkUuid) {
+    const runHarkStageAction = async (fn: () => Promise<void>) => {
+      if (harkStageBusy) return;
+      harkStageBusy = true;
+      harkStageError = "";
+      rerenderPreservingScroll();
+      try {
+        await fn();
+      } catch (err) {
+        harkStageError = String(err);
+      } finally {
+        harkStageBusy = false;
+        rerenderPreservingScroll();
+      }
+    };
+
+    document.querySelector("#hark-reopen-browser-btn")?.addEventListener("click", () => {
+      void runHarkStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("reopen_hark_browser_login", {
+          uuid: activeHarkUuid,
+        });
+      });
+    });
+
+    document.querySelector("#hark-cancel-waiting-btn")?.addEventListener("click", () => {
+      void runHarkStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("cancel_hark_browser_waiting", {
+          uuid: activeHarkUuid,
+        });
+      });
+    });
+  }
+
+  document.querySelector("#dismiss-notice-btn")?.addEventListener("click", () => {
+    dismissDesktopNoticeNow();
+  });
+
+  const topToastEl = document.querySelector("#wx-top-toast");
+  if (topToastEl) {
+    topToastEl.addEventListener("mouseenter", () => {
+      desktopNoticeHovering = true;
+      clearDesktopNoticeTimer();
+    });
+    topToastEl.addEventListener("mouseleave", () => {
+      desktopNoticeHovering = false;
+      const cur = snapshot?.notice?.trim();
+      if (cur) {
+        scheduleDesktopNoticeDismiss(cur);
+      }
+    });
+  }
+
+  const toastEl = document.querySelector("#download-toast");
+  if (toastEl) {
+    toastEl.addEventListener("mouseenter", () => {
+      clearDownloadToastTimer();
+    });
+    toastEl.addEventListener("mouseleave", () => {
+      scheduleDownloadToastDismiss();
+    });
+  }
+  document.querySelector<HTMLButtonElement>("#download-reveal-btn")?.addEventListener("click", async (ev) => {
+    const rawId = (ev.currentTarget as HTMLButtonElement).dataset.downloadId;
+    const downloadId = rawId ? Number(rawId) : NaN;
+    if (!Number.isFinite(downloadId)) return;
+    try {
+      await invoke<void>("reveal_downloaded_file", { downloadId });
+    } catch (err) {
+      if (snapshot) {
+        snapshot = { ...snapshot, notice: String(err) };
+        rerenderPreservingScroll();
+      }
+    }
+  });
+  document.querySelector("#download-close-btn")?.addEventListener("click", () => {
+    clearDownloadToastTimer();
+    downloadToast = null;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#check-update-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "none") return;
+    await setModal({ kind: "update" });
+    const stale =
+      !updateState.result ||
+      (!updateState.result.hasUpdate && Date.now() - updateState.lastCheckedAt > 5 * 60 * 1000);
+    if (stale && !updateState.checking && !updateState.installing) {
+      await runCheckForUpdates(false);
+    }
+  });
+
+  document.querySelector("#update-recheck-btn")?.addEventListener("click", async () => {
+    await runCheckForUpdates(false);
+  });
+
+  // GEN-25: Hive (Drive) updater — manual row + Saya banner actions.
+  document.querySelector("#hive-check-update-btn")?.addEventListener("click", () => {
+    void hiveCheckUpdate(true);
+  });
+  document.querySelector("#hive-update-install-btn")?.addEventListener("click", () => {
+    void hiveInstallUpdate();
+  });
+  document.querySelector("#hive-update-dismiss-btn")?.addEventListener("click", () => {
+    if (hiveUpdate.manifest) {
+      hiveUpdateStoreSave({ dismissedCode: hiveUpdate.manifest.versionCode });
+    }
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#update-install-btn")?.addEventListener("click", async () => {
+    await runDownloadAndInstall();
+  });
+
+  document.querySelector("#update-open-page-btn")?.addEventListener("click", async () => {
+    const pageUrl = updateState.result?.releasePageUrl;
+    if (!pageUrl) return;
+    try {
+      await invoke("open_external_url", { url: pageUrl });
+    } catch (err) {
+      updateState.error = String(err);
+      rerenderPreservingScroll();
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-resolve-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uuid = btn.dataset.resolveUuid;
+      const keepProviderId = btn.dataset.resolveProvider;
+      if (uuid && keepProviderId) {
+        await callCommand("resolve_uuid_conflict", { keepProviderId, uuid });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-cookie-uuid]").forEach((button) => {
+    let feedbackTimer: number | undefined;
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const uuid = button.dataset.copyCookieUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(button, provider.id);
+      const copyKey = `${targetPid}:${uuid}`;
+      if (copyingCookies.has(copyKey)) return;
+      copyingCookies.add(copyKey);
+      window.clearTimeout(feedbackTimer);
+      const isIconBtn = button.classList.contains("copy-cookie-btn");
+      const defaultText = button.dataset.origLabel ?? (button.textContent?.trim() || t("复制 Cookie"));
+      if (!isIconBtn && !button.dataset.origLabel) {
+        button.dataset.origLabel = defaultText;
+      }
+      button.classList.remove("copied");
+      button.dataset.copyLabel = t("复制中…");
+      if (!isIconBtn) button.textContent = t("复制中…");
+      try {
+        await invoke<void>("copy_account_cookie", { providerId: targetPid, uuid });
+        button.dataset.copyLabel = t("已复制 Cookie");
+        if (!isIconBtn) button.textContent = t("已复制 Cookie");
+        button.classList.add("copied");
+        feedbackTimer = window.setTimeout(() => {
+          button.classList.remove("copied");
+          button.dataset.copyLabel = t("复制 Cookie");
+          if (!isIconBtn) button.textContent = defaultText;
+        }, 1800);
+      } catch (err) {
+        button.dataset.copyLabel = t("复制 Cookie");
+        if (!isIconBtn) button.textContent = defaultText;
+        if (snapshot) {
+          snapshot = { ...snapshot, notice: String(err) };
+          rerenderPreservingScroll();
+        }
+      } finally {
+        copyingCookies.delete(copyKey);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-reload-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.reloadUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const isActive =
+        snapshot?.activeAccount?.providerId === targetPid &&
+        snapshot?.activeAccount?.uuid === uuid;
+      const optimistic = isActive ? { providerId: targetPid, uuid } : null;
+      await callCommand("reload_account", { providerId: targetPid, uuid }, optimistic);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-relogin-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.reloginUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      await callCommand(
+        "clear_account_data",
+        { providerId: targetPid, uuid },
+        { providerId: targetPid, uuid }
+      );
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-rename-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.renameUuid;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (acc) {
+        await setModal({
+          kind: "rename",
+          account: acc,
+          draft: acc.autoAlias ? "" : acc.alias,
+          proxyDraft: acc.proxyUrl ?? "",
+          proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
+          proxyPoolIdDraft: acc.proxyPoolId ?? "",
+          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
+          locationDraft: hiveLocationFor(acc.providerId, acc.uuid),
+          timezoneDraft: acc.timezone ?? "",
+          cookieDraft: "",
+          lightweightChat: Boolean(acc.lightweightChat),
+        });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-toggle-lightweight-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.toggleLightweightUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const enabled = btn.dataset.lightweightEnabled !== "1";
+      cueStageError = "";
+      await callCommand("set_account_lightweight_chat", {
+        providerId: targetPid,
+        uuid,
+        enabled,
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-remove-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.removeUuid;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (acc) {
+        await setModal({ kind: "remove", account: acc });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>(".row-ops").forEach((ops) => {
+    ops.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-move-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      if (modal.kind !== "none" || state.conflicts.length > 0) return;
+      const uuid = btn.dataset.moveUuid;
+      const dir = btn.dataset.moveDir;
+      if (!uuid || (dir !== "up" && dir !== "down")) return;
+      const ordered = state.accounts
+        .filter((a) => a.providerId === provider.id)
+        .map((a) => a.uuid);
+      const idx = ordered.indexOf(uuid);
+      if (idx === -1) return;
+      const targetIdx = dir === "up" ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= ordered.length) return;
+      [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+      await callCommand("reorder_accounts", {
+        providerId: provider.id,
+        orderedUuids: ordered,
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
+    row.addEventListener("dragstart", (ev) => {
+      if (
+        row.getAttribute("draggable") !== "true" ||
+        isMobilePlatform(state.platform) ||
+        modal.kind !== "none" ||
+        state.conflicts.length > 0 ||
+        busy
+      ) {
+        ev.preventDefault();
+        return;
+      }
+      const uuid = row.dataset.switchUuid;
+      if (!uuid) {
+        ev.preventDefault();
+        return;
+      }
+      draggingAccountUuid = uuid;
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("text/plain", uuid);
+      }
+      requestAnimationFrame(() => row.classList.add("dragging"));
+    });
+
+    row.addEventListener("dragover", (ev) => {
+      if (!draggingAccountUuid) return;
+      const targetUuid = row.dataset.switchUuid;
+      if (!targetUuid || targetUuid === draggingAccountUuid) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = "move";
+      }
+      const rect = row.getBoundingClientRect();
+      const insertBefore = ev.clientY < rect.top + rect.height / 2;
+      row.classList.toggle("drag-over-top", insertBefore);
+      row.classList.toggle("drag-over-bottom", !insertBefore);
+    });
+
+    row.addEventListener("dragleave", (ev) => {
+      if (row.contains(ev.relatedTarget as Node | null)) return;
+      row.classList.remove("drag-over-top", "drag-over-bottom");
+    });
+
+    row.addEventListener("drop", async (ev) => {
+      if (!draggingAccountUuid) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const srcUuid = draggingAccountUuid;
+      const targetUuid = row.dataset.switchUuid;
+      const insertBefore = row.classList.contains("drag-over-top");
+      row.classList.remove("drag-over-top", "drag-over-bottom");
+      if (!targetUuid || targetUuid === srcUuid) return;
+      const ordered = state.accounts
+        .filter((a) => a.providerId === provider.id)
+        .map((a) => a.uuid);
+      const fromIdx = ordered.indexOf(srcUuid);
+      if (fromIdx === -1) return;
+      ordered.splice(fromIdx, 1);
+      const toIdx = ordered.indexOf(targetUuid);
+      if (toIdx === -1) return;
+      ordered.splice(insertBefore ? toIdx : toIdx + 1, 0, srcUuid);
+      draggingAccountUuid = null;
+      await callCommand("reorder_accounts", {
+        providerId: provider.id,
+        orderedUuids: ordered,
+      });
+    });
+
+    row.addEventListener("dragend", () => {
+      draggingAccountUuid = null;
+      document
+        .querySelectorAll<HTMLElement>(".account-row.dragging, .account-row.drag-over-top, .account-row.drag-over-bottom")
+        .forEach((el) => {
+          el.classList.remove("dragging", "drag-over-top", "drag-over-bottom");
+        });
+    });
+
+    row.addEventListener("click", async () => {
+      const uuid = row.dataset.switchUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(row, provider.id);
+      await openAccountSession(targetPid, uuid);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-shortcut-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      modal.globalShortcut = btn.dataset.shortcutPreset ?? "";
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  // GEN-26: account form "Lanjutan" fold toggle.
+  // GEN-30: the account page's top back button is the page's own exit —
+  // it routes through the exact same path as Batal (cancel semantics,
+  // including the saving-state guard on #modal-cancel-btn).
+  document.querySelector<HTMLButtonElement>("#hive-acct-back-btn")?.addEventListener("click", () => {
+    document.querySelector<HTMLButtonElement>("#modal-cancel-btn")?.click();
+  });
+  document.querySelector<HTMLButtonElement>("#hive-acct-adv-toggle")?.addEventListener("click", () => {
+    if ((modal.kind !== "add" && modal.kind !== "rename") || modal.saving) return;
+    hiveAcctAdvOpen = !(hiveAcctAdvOpen ?? modal.kind === "rename");
+    rerenderPreservingScroll();
+  });
+
+  // GEN-26: timezone presets are a <select> now (chip parade retired).
+  document.querySelector<HTMLSelectElement>("#modal-timezone-select")?.addEventListener("change", (ev) => {
+    if ((modal.kind !== "add" && modal.kind !== "rename") || modal.saving) return;
+    modal.timezoneDraft = (ev.currentTarget as HTMLSelectElement).value;
+    modal.error = undefined;
+    render();
+  });
+
+  // GEN-26: the location picker is a <select> now; the side effects
+  // (timezone sync, pool-node matching, inverse-on-clear) are the
+  // same ones the chip handler ran.
+  document.querySelector<HTMLSelectElement>("#modal-location-select")?.addEventListener("change", (ev) => {
+    if ((modal.kind !== "add" && modal.kind !== "rename") || modal.saving) return;
+    const region = (ev.currentTarget as HTMLSelectElement).value;
+      modal.locationDraft = region;
+      const preset = hiveLocationPreset(region);
+      if (!region) {
+        // Removing a location is the exact inverse of applying one:
+        // back to direct connection and system timezone.
+        modal.proxyPoolIdDraft = "";
+        modal.proxyPoolNodeIdDraft = "";
+        modal.timezoneDraft = "";
+      } else {
+        modal.timezoneDraft = preset.timezone;
+        const draftPoolId = modal.proxyPoolIdDraft;
+        const pool = (snapshot?.proxyPools ?? []).find(
+          (pl) => pl.id === draftPoolId
+        );
+        if (pool) {
+          const nodeOptions = [
+            ...(pool.subscriptionNodes ?? [])
+              .filter((n) => n.enabled)
+              .map((n) => ({ id: n.id, label: n.name })),
+            ...pool.proxies.map((p) => ({ id: `manual:${p}`, label: p })),
+          ];
+          const hit = nodeOptions.find((o) =>
+            preset.nodeKeywords.some((k) => o.label.toLowerCase().includes(k))
+          );
+          if (hit) modal.proxyPoolNodeIdDraft = hit.id;
+        }
+      }
+      modal.proxyTestResult = null;
+      modal.error = undefined;
+      render();
+  });
+
+  document.querySelector<HTMLSelectElement>("#modal-proxy-pool-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.proxyPoolIdDraft = (ev.currentTarget as HTMLSelectElement).value;
+    modal.proxyPoolNodeIdDraft = "";
+    modal.proxyTestResult = null;
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector<HTMLSelectElement>("#modal-proxy-pool-node-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.proxyPoolNodeIdDraft = (ev.currentTarget as HTMLSelectElement).value;
+    modal.proxyTestResult = null;
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-proxy-via-relay-toggle")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.proxyViaRelayDraft = (ev.currentTarget as HTMLInputElement).checked;
+    modal.proxyTestResult = null;
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector("#proxy-test-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "add" && currentModal.kind !== "rename") return;
+    if (currentModal.saving || currentModal.proxyTesting) return;
+    const pid =
+      currentModal.kind === "add" ? currentModal.providerId : currentModal.account.providerId;
+    currentModal.proxyTesting = true;
+    currentModal.proxyTestResult = null;
+    currentModal.error = undefined;
+    render();
+    try {
+      const res = await invoke<ProxyTestResult>("test_account_proxy", {
+        providerId: pid,
+        proxyUrl: currentModal.proxyDraft.trim(),
+        accountUuid: currentModal.kind === "rename" ? currentModal.account.uuid : null,
+        proxyPoolId: currentModal.proxyPoolIdDraft.trim() || null,
+        proxyPoolNodeId: currentModal.proxyPoolNodeIdDraft.trim() || null,
+        proxyViaRelay: Boolean(currentModal.proxyViaRelayDraft),
+      });
+      if (modal === currentModal) {
+        currentModal.proxyTestResult = res;
+      }
+    } catch (err) {
+      if (modal === currentModal) {
+        currentModal.error = String(err);
+      }
+    } finally {
+      currentModal.proxyTesting = false;
+      if (modal === currentModal) {
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#modal-clear-data-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.saving) return;
+    if (!currentModal.confirmClear) {
+      currentModal.confirmClear = true;
+      render();
+      return;
+    }
+    currentModal.error = undefined;
+    currentModal.saving = true;
+    render();
+    let cleared = false;
+    try {
+      cleared = await callCommand("clear_account_data", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+      });
+    } finally {
+      currentModal.saving = false;
+      if (modal === currentModal && !cleared) {
+        currentModal.confirmClear = false;
+        render();
+      }
+    }
+    if (cleared && modal === currentModal) {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-tray-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.minimizeToTray = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-auto-approve-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.autoApprove = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-isolate-proxy-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.isolateSameProxyKeepAlive = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-protocol-transport-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.enableProtocolTransport = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-reply-notification-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.replyNotificationEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-reply-sound-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.replySoundEnabled = (ev.currentTarget as HTMLInputElement).checked;
+      if (modal.replySoundEnabled) ensureNotifyAudioContext();
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-reply-sound-volume")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "settings") return;
+    const val = Math.max(10, Math.min(100, Number((ev.currentTarget as HTMLInputElement).value) || 85));
+    modal.replySoundVolume = val;
+    const pctEl = document.querySelector("#modal-reply-sound-volume-pct");
+    if (pctEl) pctEl.textContent = `${val}%`;
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-reply-sound-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const presetId = resolveReplySoundPreset(btn.dataset.replySoundPreset).id;
+      modal.replySoundPreset = presetId;
+      modal.replySoundCustomName = null;
+      modal.replySoundCustomDataUrl = null;
+      modal.clearReplySoundCustom = true;
+      modal.replySoundEnabled = true;
+      modal.error = undefined;
+      ensureNotifyAudioContext();
+      render();
+      playReplyNotificationSound(true, {
+        volume: modal.replySoundVolume,
+        preset: presetId,
+        customDataUrl: null,
+      });
+    });
+  });
+  document.querySelector("#modal-preview-sound-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings") return;
+    ensureNotifyAudioContext();
+    playReplyNotificationSound(true, {
+      volume: modal.replySoundVolume,
+      preset: modal.replySoundPreset,
+      customDataUrl: modal.replySoundCustomDataUrl,
+    });
+  });
+  document.querySelector("#modal-pick-sound-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.saving) return;
+    document.querySelector<HTMLInputElement>("#modal-reply-sound-file")?.click();
+  });
+  document.querySelector<HTMLInputElement>("#modal-reply-sound-file")?.addEventListener("change", (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    const currentModal = modal;
+    if (!file || currentModal.kind !== "settings") return;
+    const isAudioMime = file.type.toLowerCase().startsWith("audio/");
+    const hasAudioExt = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus)$/i.test(file.name);
+    if (!isAudioMime && !hasAudioExt) {
+      currentModal.error = t("请选择 MP3 / WAV / OGG / M4A 等常见音频文件");
+      render();
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      currentModal.error = t("自定义通知音文件过大，请选择 2MB 以内的音频");
+      render();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (modal !== currentModal) return;
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const b64Idx = result.indexOf(",");
+      if (!result.startsWith("data:") || b64Idx === -1) {
+        currentModal.error = t("读取音频文件失败，请重试");
+        render();
+        return;
+      }
+      let normalized = result;
+      if (!result.startsWith("data:audio/")) {
+        const ext = file.name.split(".").pop()?.toLowerCase();
+        const mime =
+          ext === "wav"
+            ? "audio/wav"
+            : ext === "ogg" || ext === "opus"
+              ? "audio/ogg"
+              : ext === "m4a"
+                ? "audio/mp4"
+                : ext === "flac"
+                  ? "audio/flac"
+                  : ext === "webm"
+                    ? "audio/webm"
+                    : "audio/mpeg";
+        normalized = `data:${mime};base64,${result.slice(b64Idx + 1)}`;
+      }
+      currentModal.error = undefined;
+      currentModal.replySoundCustomName = file.name;
+      currentModal.replySoundCustomDataUrl = normalized;
+      currentModal.clearReplySoundCustom = false;
+      currentModal.replySoundEnabled = true;
+      render();
+      playReplyNotificationSound(true, {
+        volume: currentModal.replySoundVolume,
+        customDataUrl: normalized,
+      });
+    };
+    reader.onerror = () => {
+      if (modal !== currentModal) return;
+      currentModal.error = t("读取音频文件失败，请重试");
+      render();
+    };
+    reader.readAsDataURL(file);
+  });
+  document.querySelector("#modal-clear-sound-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.saving) return;
+    modal.replySoundCustomName = null;
+    modal.replySoundCustomDataUrl = null;
+    modal.clearReplySoundCustom = true;
+    modal.error = undefined;
+    render();
+  });
+  document.querySelector<HTMLInputElement>("#modal-notify-background-only-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.notifyOnlyWhenBackground = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector("#modal-test-notify-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "settings" || currentModal.saving) return;
+    currentModal.error = undefined;
+    if (currentModal.replySoundEnabled) {
+      ensureNotifyAudioContext();
+      playReplyNotificationSound(true, {
+        volume: currentModal.replySoundVolume,
+        preset: currentModal.replySoundPreset,
+        customDataUrl: currentModal.replySoundCustomDataUrl,
+      });
+    }
+    try {
+      await invoke("test_reply_notification", {
+        enablePopup: currentModal.replyNotificationEnabled,
+        enableSound: false,
+      });
+    } catch (err) {
+      if (modal === currentModal) {
+        currentModal.error = String(err);
+        render();
+      }
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-proto-capture-checkbox")?.addEventListener("change", async (ev) => {
+    const enabled = (ev.currentTarget as HTMLInputElement).checked;
+    await callCommand("set_protocol_capture_enabled", { enabled });
+  });
+  document.querySelector("#modal-export-proto-capture-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "settings" || modal.saving) return;
+    modal.saving = true;
+    modal.error = undefined;
+    render();
+    try {
+      const res = await invoke<{
+        filename: string;
+        savedPath: string | null;
+        appDataPath: string;
+        entryCount: number;
+        scriptHintCount: number;
+      }>("export_protocol_capture");
+      if (snapshot) {
+        snapshot.notice = t("已导出抓包（{0} 条请求/帧，{1} 条脚本线索）：{2}", res.entryCount, res.scriptHintCount, res.savedPath || res.appDataPath);
+      }
+      await setModal({ kind: "none" });
+    } catch (err) {
+      if (modal.kind === "settings") {
+        modal.error = String(err);
+      }
+    } finally {
+      if (modal.kind === "settings") {
+        modal.saving = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-sync-interval-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      modal.silentSyncIntervalMins = Number.isFinite(parsed)
+        ? Math.min(120, Math.max(0, parsed))
+        : 0;
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-sync-interval-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const parsed = Number.parseInt(btn.dataset.syncIntervalPreset ?? "15", 10);
+      modal.silentSyncIntervalMins = Number.isFinite(parsed)
+        ? Math.min(120, Math.max(0, parsed))
+        : 15;
+      const input = document.querySelector<HTMLInputElement>("#modal-sync-interval-input");
+      if (input) input.value = String(modal.silentSyncIntervalMins);
+    });
+  });
+
+  document.querySelector<HTMLTextAreaElement>("#modal-cookie-import-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "add" || modal.kind === "rename") {
+      modal.cookieDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+      if (modal.error) {
+        modal.error = undefined;
+        document.querySelector("#modal-error-box")?.remove();
+      }
+    }
+  });
+
+  document.querySelector("#modal-import-cookie-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.saving || currentModal.cookieImporting) return;
+    const raw = (currentModal.cookieDraft ?? "").trim();
+    if (!raw) {
+      currentModal.error = t("请先粘贴要导入的 Cookie 内容");
+      render();
+      return;
+    }
+    currentModal.error = undefined;
+    currentModal.saving = true;
+    currentModal.cookieImporting = true;
+    render();
+    let imported = false;
+    try {
+      imported = await callCommand("import_account_cookies", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+        rawCookies: raw,
+      });
+    } finally {
+      currentModal.saving = false;
+      currentModal.cookieImporting = false;
+      if (modal === currentModal && !imported) {
+        render();
+      }
+    }
+    if (imported && modal === currentModal) {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  // GEN-19: "Sinkron riwayat web" — import this Muse account's web
+  // conversations into the Direct chat as local topics (manual sync;
+  // the backend fetches with the account's own web session cookies).
+  document.querySelector("#modal-sync-web-history-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.saving || currentModal.webHistorySyncing) return;
+    currentModal.error = undefined;
+    currentModal.webHistorySyncing = true;
+    render();
+    let synced = false;
+    try {
+      synced = await callCommand("sync_muse_web_history", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+      });
+    } finally {
+      currentModal.webHistorySyncing = false;
+      if (modal === currentModal && !synced) {
+        render();
+      }
+    }
+    if (synced && modal === currentModal) {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  // gen12: pin this account as its own home-screen icon. The system
+  // pin flow shows the launcher's own confirmation — that is the user
+  // gesture Android requires; unsupported launchers resolve false.
+  document.querySelector("#modal-pin-shortcut-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.saving) return;
+    const acc = currentModal.account;
+    const prov = snapshot?.providers.find((p) => p.id === acc.providerId);
+    try {
+      const pinned = await invoke<boolean>("pin_account_shortcut", {
+        providerId: acc.providerId,
+        uuid: acc.uuid,
+        label: resolveAccountDisplayName(acc, prov),
+      });
+      hiveToast(
+        pinned,
+        pinned
+          ? t("Pintasan diminta — ikuti konfirmasi launcher")
+          : t("Launcher tidak mendukung sematan pintasan"),
+      );
+    } catch {
+      hiveToast(false, t("Launcher tidak mendukung sematan pintasan"));
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-toggle-group-member]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group" || modal.saving) return;
+      const pid = btn.dataset.memberProvider;
+      const uuid = btn.dataset.memberUuid;
+      if (!pid || !uuid) return;
+      const idx = modal.selectedMembers.findIndex(
+        (m) => m.providerId === pid && m.uuid === uuid
+      );
+      let nowChecked = false;
+      if (idx >= 0) {
+        modal.selectedMembers.splice(idx, 1);
+        nowChecked = false;
+      } else {
+        if (modal.selectedMembers.length >= 30) {
+          modal.error = t("单个群聊最多支持 30 个成员");
+          rerenderPreservingScroll();
+          return;
+        }
+        modal.selectedMembers.push({ providerId: pid, uuid });
+        nowChecked = true;
+      }
+      modal.error = undefined;
+      btn.classList.toggle("selected", nowChecked);
+      const checkBoxEl = btn.querySelector<HTMLElement>(".group-check-box");
+      if (checkBoxEl) {
+        checkBoxEl.textContent = nowChecked ? "✓" : "";
+      }
+      const hintEl = document.querySelector<HTMLElement>("#modal-group-hint");
+      if (hintEl) {
+        const extCount = (state.externalAgents ?? []).length;
+        const eligibleCount =
+          state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extCount;
+        const ineligibleCount = state.accounts.length + extCount - eligibleCount;
+        hintEl.textContent = formatGroupPickerHint(
+          eligibleCount,
+          ineligibleCount,
+          modal.selectedMembers.length,
+          true
+        );
+      }
+      const confirmBtn = document.querySelector<HTMLButtonElement>("#modal-confirm-btn");
+      if (confirmBtn) {
+        confirmBtn.disabled = modal.selectedMembers.length === 0;
+      }
+      document.querySelector("#modal-error-box")?.remove();
+    });
+  });
+
+  const commitKnowledgeSkillDraft = (
+    kModal: Extract<ModalMode, { kind: "group-knowledge" }>
+  ): boolean => {
+    const name = kModal.skillNameDraft.trim();
+    const desc = kModal.skillDescDraft.trim();
+    const content = kModal.skillContentDraft.trim();
+    if (!name || !content) {
+      kModal.error = !name ? t("请填写技能名称") : t("请填写技能指令内容");
+      return false;
+    }
+    if (kModal.editingSkillId) {
+      const idx = kModal.skillsDraft.findIndex((s) => s.id === kModal.editingSkillId);
+      if (idx >= 0) {
+        kModal.skillsDraft[idx] = {
+          ...kModal.skillsDraft[idx],
+          name,
+          description: desc,
+          content,
+        };
+      }
+    } else {
+      if (kModal.skillsDraft.length >= 30) {
+        kModal.error = t("单个群聊最多支持 30 个共享技能");
+        return false;
+      }
+      kModal.skillsDraft.push({
+        id: `skill_${Date.now()}_${kModal.skillsDraft.length}`,
+        name,
+        description: desc,
+        content,
+        enabled: true,
+      });
+    }
+    kModal.skillNameDraft = "";
+    kModal.skillDescDraft = "";
+    kModal.skillContentDraft = "";
+    kModal.editingSkillId = null;
+    kModal.error = undefined;
+    return true;
+  };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-knowledge-tab]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const nextTab = btn.dataset.knowledgeTab as
+        | "context"
+        | "skills"
+        | "roles"
+        | "adapters"
+        | undefined;
+      if (nextTab && modal.tab !== nextTab) {
+        modal.tab = nextTab;
+        modal.error = undefined;
+        render();
+        if (nextTab === "adapters" && !modal.adaptersLoaded) {
+          const currentModal = modal;
+          try {
+            const snap = await invoke<SiteAdaptersSnapshot>("get_site_adapters");
+            if (modal === currentModal) {
+              currentModal.adaptersSnap = snap;
+              currentModal.adaptersJsonDraft = snap.overrideJson ?? "";
+              currentModal.adaptersLoaded = true;
+              render();
+            }
+          } catch (err) {
+            if (modal === currentModal) {
+              currentModal.error = String(err);
+              currentModal.adaptersLoaded = true;
+              render();
+            }
+          }
+        }
+      }
+    });
+  });
+
+  const contextInputEl = document.querySelector<HTMLTextAreaElement>("#modal-group-context-input");
+  contextInputEl?.addEventListener("input", () => {
+    if (modal.kind !== "group-knowledge") return;
+    modal.contextDraft = contextInputEl.value;
+    const countEl = document.querySelector<HTMLElement>("#modal-group-context-count");
+    if (countEl) {
+      countEl.textContent = String(contextInputEl.value.length);
+    }
+    if (modal.error) {
+      modal.error = undefined;
+      document.querySelector("#modal-error-box")?.remove();
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-add-skill-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const idx = Number(btn.dataset.addSkillPreset ?? "-1");
+      const preset = GROUP_SKILL_PRESETS[idx];
+      if (!preset) return;
+      if (modal.skillsDraft.some((s) => s.name === preset.name)) return;
+      if (modal.skillsDraft.length >= 30) {
+        modal.error = t("单个群聊最多支持 30 个共享技能");
+        render();
+        return;
+      }
+      modal.skillsDraft.push({
+        id: `skill_${Date.now()}_${idx}`,
+        name: preset.name,
+        description: preset.description,
+        content: preset.content,
+        enabled: true,
+      });
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-toggle-skill-id]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const sid = cb.dataset.toggleSkillId;
+      const target = modal.skillsDraft.find((s) => s.id === sid);
+      if (target) {
+        target.enabled = cb.checked;
+        modal.error = undefined;
+        render();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-edit-skill-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const sid = btn.dataset.editSkillId;
+      const target = modal.skillsDraft.find((s) => s.id === sid);
+      if (!target) return;
+      modal.editingSkillId = target.id;
+      modal.skillNameDraft = target.name;
+      modal.skillDescDraft = target.description;
+      modal.skillContentDraft = target.content;
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-delete-skill-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const sid = btn.dataset.deleteSkillId;
+      modal.skillsDraft = modal.skillsDraft.filter((s) => s.id !== sid);
+      if (modal.editingSkillId === sid) {
+        modal.editingSkillId = null;
+        modal.skillNameDraft = "";
+        modal.skillDescDraft = "";
+        modal.skillContentDraft = "";
+      }
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document
+    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      "#modal-skill-name-input, #modal-skill-desc-input, #modal-skill-content-input"
+    )
+    .forEach((el) => {
+      el.addEventListener("input", () => {
+        if (modal.kind !== "group-knowledge") return;
+        if (el.id === "modal-skill-name-input") modal.skillNameDraft = el.value;
+        else if (el.id === "modal-skill-desc-input") modal.skillDescDraft = el.value;
+        else modal.skillContentDraft = el.value;
+        if (modal.error) {
+          modal.error = undefined;
+          document.querySelector("#modal-error-box")?.remove();
+        }
+      });
+    });
+
+  document.querySelector("#modal-skill-save-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-knowledge" || modal.saving) return;
+    commitKnowledgeSkillDraft(modal);
+    render();
+  });
+
+  document.querySelector("#modal-skill-cancel-edit-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-knowledge" || modal.saving) return;
+    modal.editingSkillId = null;
+    modal.skillNameDraft = "";
+    modal.skillDescDraft = "";
+    modal.skillContentDraft = "";
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-role-provider]").forEach((input) => {
+    input.addEventListener("input", () => {
+      if (modal.kind !== "group-knowledge") return;
+      const pid = input.dataset.roleProvider;
+      const uuid = input.dataset.roleUuid;
+      if (!pid || !uuid) return;
+      const key: AccountKey = { providerId: pid, uuid };
+      const existing = modal.rolesDraft.find((r) => sameAccountKey(r.member, key));
+      if (existing) {
+        existing.role = input.value;
+      } else {
+        modal.rolesDraft.push({ member: key, role: input.value, cueAgentUid: null });
+      }
+      if (modal.error) {
+        modal.error = undefined;
+        document.querySelector("#modal-error-box")?.remove();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLSelectElement>("[data-role-cue-agent-provider]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      if (modal.kind !== "group-knowledge") return;
+      const pid = sel.dataset.roleCueAgentProvider;
+      const uuid = sel.dataset.roleCueAgentUuid;
+      if (!pid || !uuid) return;
+      const key: AccountKey = { providerId: pid, uuid };
+      const nextUid = sel.value.trim() || null;
+      const existing = modal.rolesDraft.find((r) => sameAccountKey(r.member, key));
+      if (existing) {
+        existing.cueAgentUid = nextUid;
+      } else {
+        modal.rolesDraft.push({ member: key, role: "", cueAgentUid: nextUid });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-reset-thread-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "group-knowledge" || modal.saving) return;
+      const providerId = btn.dataset.resetThreadProvider;
+      const uuid = btn.dataset.resetThreadUuid;
+      if (!providerId || !uuid) return;
+      const currentModal = modal;
+      currentModal.saving = true;
+      currentModal.error = undefined;
+      render();
+      try {
+        await callCommand("reset_group_thread_binding", {
+          groupId: currentModal.group.id,
+          member: { providerId, uuid },
+        });
+      } finally {
+        currentModal.saving = false;
+        render();
+      }
+    });
+  });
+
+  const adaptersJsonEl = document.querySelector<HTMLTextAreaElement>("#modal-adapters-json-input");
+  adaptersJsonEl?.addEventListener("input", () => {
+    if (modal.kind !== "group-knowledge") return;
+    modal.adaptersJsonDraft = adaptersJsonEl.value;
+    if (modal.error) {
+      modal.error = undefined;
+      document.querySelector("#modal-error-box")?.remove();
+    }
+  });
+
+  document.querySelector("#modal-adapters-reset-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "group-knowledge" || modal.saving) return;
+    const currentModal = modal;
+    currentModal.saving = true;
+    currentModal.error = undefined;
+    render();
+    try {
+      const snap = await invoke<SiteAdaptersSnapshot>("reset_site_adapter_overrides");
+      if (modal === currentModal) {
+        currentModal.adaptersSnap = snap;
+        currentModal.adaptersJsonDraft = snap.overrideJson ?? "";
+      }
+    } catch (err) {
+      if (modal === currentModal) {
+        currentModal.error = String(err);
+      }
+    } finally {
+      currentModal.saving = false;
+      render();
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-ext-kind]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const nextKind = btn.dataset.extKind as ExternalAgentKind | undefined;
+      if (nextKind && modal.formKind !== nextKind) {
+        modal.formKind = nextKind;
+        modal.error = undefined;
+        render();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-ext-preset-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const idx = Number(btn.dataset.extPresetIdx ?? "-1");
+      const preset = EXTERNAL_AGENT_PRESETS[idx];
+      if (!preset) return;
+      modal.formKind = preset.kind;
+      modal.nameDraft = preset.name;
+      modal.baseUrlDraft = preset.baseUrl ?? "";
+      modal.modelDraft = preset.model ?? "";
+      modal.commandDraft = preset.command ?? "";
+      modal.argsDraft = preset.args ?? "";
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-ext-direct-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const eid = btn.dataset.extDirectId;
+      const ext = (state.externalAgents ?? []).find((a) => a.id === eid);
+      if (!ext) return;
+      const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+      cueStageError = "";
+      viewMode = "provider";
+      await setModal({ kind: "none" });
+      const ok = await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
+      if (ok && isMobilePlatform(state.platform)) {
+        await setModal({ kind: "cue-auth", providerId: pid, uuid: ext.id });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-edit-ext-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const eid = btn.dataset.editExtId;
+      const ext = (state.externalAgents ?? []).find((a) => a.id === eid);
+      if (!ext) return;
+      modal.editingId = ext.id;
+      modal.formKind = ext.kind;
+      modal.nameDraft = ext.name;
+      modal.baseUrlDraft = ext.baseUrl;
+      modal.apiKeyDraft = ext.apiKey;
+      modal.modelDraft = ext.model;
+      modal.commandDraft = ext.command;
+      modal.argsDraft = ext.args.join(" ");
+      modal.workdirDraft = ext.workdir ?? "";
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-delete-ext-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const eid = btn.dataset.deleteExtId;
+      if (!eid) return;
+      const currentModal = modal;
+      currentModal.saving = true;
+      currentModal.error = undefined;
+      render();
+      try {
+        const deleted = await callCommand("delete_external_agent", { id: eid });
+        if (deleted && modal === currentModal && currentModal.editingId === eid) {
+          currentModal.editingId = null;
+          currentModal.nameDraft = "";
+          currentModal.baseUrlDraft = "";
+          currentModal.apiKeyDraft = "";
+          currentModal.modelDraft = "";
+          currentModal.commandDraft = "";
+          currentModal.argsDraft = "";
+          currentModal.workdirDraft = "";
+        }
+      } finally {
+        currentModal.saving = false;
+        render();
+      }
+    });
+  });
+
+  document.querySelector("#ext-agent-cancel-edit-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "external-agents" || modal.saving) return;
+    modal.editingId = null;
+    modal.nameDraft = "";
+    modal.baseUrlDraft = "";
+    modal.apiKeyDraft = "";
+    modal.modelDraft = "";
+    modal.commandDraft = "";
+    modal.argsDraft = "";
+    modal.workdirDraft = "";
+    modal.error = undefined;
+    render();
+  });
+
+  document
+    .querySelector<HTMLInputElement>("#modal-lightweight-toggle")
+    ?.addEventListener("change", (ev) => {
+      if (modal.kind !== "rename") return;
+      modal.lightweightChat = (ev.target as HTMLInputElement).checked;
+    });
+
+  // GEN-28: the relay toggle acts immediately (it is a backend
+  // account flag, not part of the rename draft). First enable goes
+  // through the one-time risk sheet; the checkbox stays off until
+  // the user confirms there.
+  document
+    .querySelector<HTMLInputElement>("#modal-relay-toggle")
+    ?.addEventListener("change", async (ev) => {
+      if (modal.kind !== "rename") return;
+      const acc = modal.account;
+      const input = ev.target as HTMLInputElement;
+      const wantEnabled = input.checked;
+      if (wantEnabled) {
+        let seen = false;
+        try {
+          seen = Boolean(localStorage.getItem(`v28.relay-intro-seen.${acc.uuid}`));
+        } catch {
+          seen = false;
+        }
+        if (!seen) {
+          input.checked = false;
+          await setModal({ kind: "relay-intro", providerId: acc.providerId, uuid: acc.uuid });
+          return;
+        }
+      }
+      try {
+        snapshot = await invoke<ManagerSnapshot>("set_relay_direct_enabled", {
+          providerId: acc.providerId,
+          uuid: acc.uuid,
+          enabled: wantEnabled,
+        });
+      } catch (err) {
+        if (snapshot) snapshot = { ...snapshot, notice: String(err) };
+        input.checked = !wantEnabled;
+      }
+      render();
+    });
+
+  document.querySelector("#relay-intro-enable-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "relay-intro") return;
+    const { providerId, uuid } = modal;
+    try {
+      localStorage.setItem(`v28.relay-intro-seen.${uuid}`, "1");
+    } catch {
+      /* storage unavailable: the sheet simply shows again next time */
+    }
+    try {
+      snapshot = await invoke<ManagerSnapshot>("set_relay_direct_enabled", {
+        providerId,
+        uuid,
+        enabled: true,
+      });
+    } catch (err) {
+      if (snapshot) snapshot = { ...snapshot, notice: String(err) };
+    }
+    await setModal({ kind: "none" });
+  });
+
+  document
+    .querySelectorAll<HTMLInputElement>(
+      "#ext-agent-name-input, #ext-agent-url-input, #ext-agent-key-input, #ext-agent-model-input, #ext-agent-cmd-input, #ext-agent-args-input, #ext-agent-workdir-input"
+    )
+    .forEach((input) => {
+      input.addEventListener("input", () => {
+        if (modal.kind !== "external-agents") return;
+        if (input.id === "ext-agent-name-input") modal.nameDraft = input.value;
+        else if (input.id === "ext-agent-url-input") modal.baseUrlDraft = input.value;
+        else if (input.id === "ext-agent-key-input") modal.apiKeyDraft = input.value;
+        else if (input.id === "ext-agent-model-input") modal.modelDraft = input.value;
+        else if (input.id === "ext-agent-cmd-input") modal.commandDraft = input.value;
+        else if (input.id === "ext-agent-args-input") modal.argsDraft = input.value;
+        else if (input.id === "ext-agent-workdir-input") modal.workdirDraft = input.value;
+        if (modal.error) {
+          modal.error = undefined;
+          document.querySelector("#modal-error-box")?.remove();
+        }
+      });
+    });
+
+  document.querySelector("#ext-agent-save-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "external-agents" || modal.saving) return;
+    const currentModal = modal;
+    currentModal.saving = true;
+    currentModal.error = undefined;
+    render();
+    try {
+      const args = currentModal.argsDraft.trim()
+        ? currentModal.argsDraft.trim().split(/\s+/)
+        : [];
+      const saved = await callCommand("upsert_external_agent", {
+        id: currentModal.editingId,
+        kind: currentModal.formKind,
+        name: currentModal.nameDraft.trim(),
+        baseUrl: currentModal.baseUrlDraft.trim(),
+        apiKey: currentModal.apiKeyDraft.trim(),
+        model: currentModal.modelDraft.trim(),
+        command: currentModal.commandDraft.trim(),
+        args,
+        workdir: currentModal.workdirDraft.trim() || null,
+      });
+      if (saved && modal === currentModal) {
+        currentModal.editingId = null;
+        currentModal.nameDraft = "";
+        currentModal.baseUrlDraft = "";
+        currentModal.apiKeyDraft = "";
+        currentModal.modelDraft = "";
+        currentModal.commandDraft = "";
+        currentModal.argsDraft = "";
+        currentModal.workdirDraft = "";
+      }
+    } finally {
+      currentModal.saving = false;
+      render();
+    }
+  });
+
+  document
+    .querySelectorAll<HTMLInputElement>(
+      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+    )
+    .forEach((input) => {
+      input.addEventListener("input", () => {
+        if (modal.kind === "add" || modal.kind === "rename") {
+          if (input.id === "modal-proxy-input") {
+            modal.proxyDraft = input.value;
+            modal.proxyTestResult = null;
+            document.querySelector("#proxy-test-result")?.remove();
+          } else if (input.id === "modal-timezone-input") {
+            modal.timezoneDraft = input.value;
+          } else {
+            modal.draft = input.value;
+          }
+          if (modal.error) {
+            modal.error = undefined;
+            document.querySelector("#modal-error-box")?.remove();
+          }
+        } else if (modal.kind === "group") {
+          modal.nameDraft = input.value;
+          if (modal.error) {
+            modal.error = undefined;
+            document.querySelector("#modal-error-box")?.remove();
+          }
+        } else if (modal.kind === "settings") {
+          modal.globalShortcut = input.value;
+          if (modal.error) {
+            modal.error = undefined;
+            document.querySelector("#modal-error-box")?.remove();
+          }
+        }
+      });
+      input.addEventListener("keydown", async (ev) => {
+        if (ev.key === "Enter" && !ev.isComposing) {
+          ev.preventDefault();
+          document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.click();
+        } else if (ev.key === "Escape") {
+          if (
+            (modal.kind === "add" ||
+              modal.kind === "rename" ||
+              modal.kind === "group" ||
+              modal.kind === "settings") &&
+            modal.saving
+          ) {
+            return;
+          }
+          ev.preventDefault();
+          ev.stopPropagation();
+          await setModal({ kind: "none" });
+        }
+      });
+    });
+
+  document.querySelector("#modal-cancel-btn")?.addEventListener("click", async () => {
+    if (modal.kind === "update" && updateState.installing) return;
+    if (
+      modal.kind === "sync" &&
+      (modal.lanShareBusy ||
+        modal.lanPullBusy ||
+        modal.lanScanBusy ||
+        modal.fileExportBusy ||
+        modal.fileImportBusy)
+    ) {
+      return;
+    }
+    if (
+      (modal.kind === "add" ||
+        modal.kind === "rename" ||
+        modal.kind === "group" ||
+        modal.kind === "group-knowledge" ||
+        modal.kind === "external-agents" ||
+        modal.kind === "settings") &&
+      modal.saving
+    ) {
+      return;
+    }
+    await setModal({ kind: "none" });
+  });
+
+  document.querySelector("#modal-confirm-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind === "add" || currentModal.kind === "rename") {
+      if (currentModal.saving) return;
+      const supportsProxy = supportsAccountProxy(state.platform);
+      const alias = currentModal.draft.trim();
+      const proxyPoolId = supportsProxy ? currentModal.proxyPoolIdDraft.trim() : undefined;
+      const proxyPoolNodeId =
+        supportsProxy && proxyPoolId ? currentModal.proxyPoolNodeIdDraft.trim() : undefined;
+      const proxyUrl =
+        supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
+      const timezone = currentModal.timezoneDraft.trim();
+      currentModal.error = undefined;
+      currentModal.saving = true;
+      render();
+      let saved = false;
+      try {
+        const rawCookies = (currentModal.cookieDraft ?? "").trim();
+        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        saved = currentModal.kind === "add"
+          ? await callCommand("add_account", {
+            providerId: currentModal.providerId,
+            alias,
+            proxyUrl: proxyUrl ?? "",
+            timezone,
+            rawCookies: rawCookies || undefined,
+            proxyPoolId: proxyPoolId || undefined,
+            proxyPoolNodeId: proxyPoolNodeId || undefined,
+            proxyViaRelay,
+          })
+          : await callCommand("rename_account", {
+            providerId: currentModal.account.providerId,
+            uuid: currentModal.account.uuid,
+            alias,
+            proxyUrl: proxyUrl ?? "",
+            timezone,
+            proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
+            proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
+            proxyViaRelay,
+          });
+        if (
+          saved &&
+          currentModal.kind === "rename" &&
+          (currentModal.account.providerId === "hark" ||
+            currentModal.account.providerId === "muse" ||
+            currentModal.account.providerId === "dot") &&
+          Boolean(currentModal.lightweightChat) !== Boolean(currentModal.account.lightweightChat)
+        ) {
+          saved = await callCommand("set_account_lightweight_chat", {
+            providerId: currentModal.account.providerId,
+            uuid: currentModal.account.uuid,
+            enabled: Boolean(currentModal.lightweightChat),
+          });
+        }
+      } finally {
+        currentModal.saving = false;
+        if (modal === currentModal && !saved) {
+          render();
+        }
+      }
+      if (saved && currentModal.kind === "rename") {
+        hiveLocationSave(
+          currentModal.account.providerId,
+          currentModal.account.uuid,
+          (currentModal.locationDraft ?? "").trim()
+        );
+      }
+      if (saved && modal === currentModal) {
+        await setModal({ kind: "none" });
+      }
+    } else if (currentModal.kind === "settings") {
+      if (currentModal.saving) return;
+      currentModal.error = undefined;
+      currentModal.saving = true;
+      render();
+      let saved = false;
+      try {
+        saved = await callCommand("update_app_settings", {
+          minimizeToTray: currentModal.minimizeToTray,
+          globalShortcut: currentModal.globalShortcut.trim(),
+          autoApprove: currentModal.autoApprove,
+          isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
+          silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
+          enableProtocolTransport: currentModal.enableProtocolTransport,
+          uiZoomPercent: currentModal.uiZoomPercent,
+          replyNotificationEnabled: currentModal.replyNotificationEnabled,
+          replySoundEnabled: currentModal.replySoundEnabled,
+          replySoundPreset: currentModal.replySoundPreset,
+          replySoundVolume: currentModal.replySoundVolume,
+          replySoundCustomName: currentModal.clearReplySoundCustom
+            ? null
+            : currentModal.replySoundCustomName,
+          replySoundCustomDataUrl: currentModal.clearReplySoundCustom
+            ? null
+            : currentModal.replySoundCustomDataUrl,
+          clearReplySoundCustom: currentModal.clearReplySoundCustom,
+          notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
+        });
+      } finally {
+        currentModal.saving = false;
+        if (modal === currentModal && !saved) {
+          render();
+        }
+      }
+      if (saved && modal === currentModal) {
+        await setModal({ kind: "none" });
+      }
+    } else if (currentModal.kind === "group") {
+      if (currentModal.saving) return;
+      currentModal.error = undefined;
+      currentModal.saving = true;
+      render();
+      let saved = false;
+      try {
+        if (currentModal.group) {
+          saved = await callCommand("update_group_chat", {
+            groupId: currentModal.group.id,
+            name: currentModal.nameDraft.trim(),
+            members: currentModal.selectedMembers,
+          });
+        } else {
+          viewMode = "groups";
+          saved = await callCommand("create_group_chat", {
+            name: currentModal.nameDraft.trim(),
+            members: currentModal.selectedMembers,
+          });
+        }
+      } finally {
+        currentModal.saving = false;
+        if (modal === currentModal && !saved) {
+          render();
+        }
+      }
+      if (saved && modal === currentModal) {
+        await setModal({ kind: "none" });
+      }
+    } else if (currentModal.kind === "group-knowledge") {
+      if (currentModal.saving) return;
+      if (currentModal.tab === "adapters") {
+        currentModal.saving = true;
+        currentModal.error = undefined;
+        render();
+        let saved = false;
+        try {
+          const snap = await invoke<SiteAdaptersSnapshot>("save_site_adapter_overrides", {
+            rawJson: currentModal.adaptersJsonDraft,
+          });
+          if (modal === currentModal) {
+            currentModal.adaptersSnap = snap;
+            currentModal.adaptersJsonDraft = snap.overrideJson ?? "";
+            saved = true;
+          }
+        } catch (err) {
+          if (modal === currentModal) {
+            currentModal.error = String(err);
+          }
+        } finally {
+          currentModal.saving = false;
+          if (modal === currentModal && !saved) {
+            render();
+          }
+        }
+        if (saved && modal === currentModal) {
+          await setModal({ kind: "none" });
+        }
+        return;
+      }
+      if (currentModal.skillNameDraft.trim() || currentModal.skillContentDraft.trim()) {
+        if (!commitKnowledgeSkillDraft(currentModal)) {
+          render();
+          return;
+        }
+      }
+      currentModal.saving = true;
+      currentModal.error = undefined;
+      render();
+      let saved = false;
+      try {
+        saved = await callCommand("update_group_knowledge", {
+          groupId: currentModal.group.id,
+          sharedContext: currentModal.contextDraft.trim(),
+          sharedSkills: currentModal.skillsDraft,
+          memberRoles: currentModal.rolesDraft
+            .map((r) => ({
+              member: r.member,
+              role: r.role.trim(),
+              cueAgentUid: r.cueAgentUid || null,
+            }))
+            .filter((r) => r.role.length > 0 || Boolean(r.cueAgentUid)),
+        });
+      } finally {
+        currentModal.saving = false;
+        if (modal === currentModal && !saved) {
+          render();
+        }
+      }
+      if (saved && modal === currentModal) {
+        await setModal({ kind: "none" });
+      }
+    } else if (currentModal.kind === "delete-group") {
+      await setModal({ kind: "none" });
+      await callCommand("delete_group_chat", { groupId: currentModal.group.id });
+    } else if (currentModal.kind === "proxy-pool") {
+      if (currentModal.saving) return;
+      const lines = currentModal.proxiesDraft
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      currentModal.error = undefined;
+      currentModal.saving = true;
+      render();
+      let saved = false;
+      try {
+        saved = await callCommand("save_proxy_pool", {
+          id: currentModal.poolId,
+          name: currentModal.nameDraft.trim(),
+          rawProxies: lines,
+          timezone: currentModal.timezoneDraft.trim() || null,
+          accountKeys: currentModal.selectedAccounts,
+          subscriptionUrl: currentModal.subUrlDraft.trim() || null,
+          nodeFilter: currentModal.subFilterDraft.trim() || null,
+          subscriptionNodes:
+            currentModal.subNodes.length > 0 ? currentModal.subNodes : null,
+          bypassTun: currentModal.bypassTunDraft,
+        });
+      } finally {
+        currentModal.saving = false;
+        if (modal === currentModal && !saved) {
+          render();
+        }
+      }
+      if (saved && modal === currentModal) {
+        await setModal({ kind: "none" });
+        void refreshProxyHealth(provider.id);
+      }
+    } else if (currentModal.kind === "remove") {
+      await setModal({ kind: "none" });
+      await callCommand("remove_account", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+      });
+    }
+  });
+
+  const openDashboardModal = async () => {
+    if (modal.kind !== "none") return;
+    await setModal({
+      kind: "dashboard",
+      providerFilter: dashboardProviderFilter,
+      statusFilter: dashboardStatusFilter,
+      refreshingAll: dashboardRefreshingAll,
+    });
+  };
+
+  const openCustomProviderModal = async () => {
+    if (modal.kind !== "none") return;
+    await setModal({
+      kind: "custom-provider",
+      nameDraft: "",
+      shortNameDraft: "",
+      entryUrlDraft: "",
+      allowedHostsDraft: "",
+    });
+  };
+
+  const openPromptTemplatesModal = async () => {
+    if (modal.kind !== "none") return;
+    await setModal({
+      kind: "prompt-templates",
+      editingId: null,
+      shortcutDraft: "",
+      titleDraft: "",
+      contentDraft: "",
+    });
+  };
+
+  document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
+    void openDashboardModal();
+  });
+  document.querySelector("#open-custom-provider-btn")?.addEventListener("click", () => {
+    void openCustomProviderModal();
+  });
+  document.querySelector("#open-prompt-templates-btn")?.addEventListener("click", () => {
+    void openPromptTemplatesModal();
+  });
+  document.querySelector("#direct-template-btn")?.addEventListener("click", () => {
+    void openPromptTemplatesModal();
+  });
+  document.querySelector("#group-template-btn")?.addEventListener("click", () => {
+    void openPromptTemplatesModal();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-delete-custom-provider]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const providerId = btn.dataset.deleteCustomProvider;
+      if (!providerId) return;
+      if (modal.kind === "custom-provider") {
+        if (modal.saving) return;
+        modal.saving = true;
+        modal.error = undefined;
+        render();
+        try {
+          snapshot = await invoke<ManagerSnapshot>("delete_custom_provider", { providerId });
+          syncViewModeFromSnapshot(snapshot);
+        } catch (err) {
+          if (modal.kind === "custom-provider") modal.error = String(err);
+        } finally {
+          if (modal.kind === "custom-provider") {
+            modal.saving = false;
+            render();
+          }
+        }
+      } else {
+        await callCommand("delete_custom_provider", { providerId });
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-custom-site-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "custom-provider" || modal.saving) return;
+      const idx = Number(btn.dataset.customSitePreset ?? "-1");
+      const preset = CUSTOM_SITE_PRESETS[idx];
+      if (!preset) return;
+      modal.nameDraft = preset.name;
+      modal.shortNameDraft = preset.shortName;
+      modal.entryUrlDraft = preset.entryUrl;
+      modal.allowedHostsDraft = preset.allowedHosts;
+      modal.error = undefined;
+      render();
+    });
+  });
+  document.querySelector<HTMLInputElement>("#custom-site-name")?.addEventListener("input", (ev) => {
+    if (modal.kind === "custom-provider") modal.nameDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#custom-site-short")?.addEventListener("input", (ev) => {
+    if (modal.kind === "custom-provider") modal.shortNameDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#custom-site-url")?.addEventListener("input", (ev) => {
+    if (modal.kind === "custom-provider") modal.entryUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#custom-site-hosts")?.addEventListener("input", (ev) => {
+    if (modal.kind === "custom-provider") modal.allowedHostsDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector("#custom-site-save-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "custom-provider" || cur.saving) return;
+    cur.saving = true;
+    cur.error = undefined;
+    render();
+    try {
+      const hosts = cur.allowedHostsDraft
+        .split(/[\s,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      snapshot = await invoke<ManagerSnapshot>("add_custom_provider", {
+        name: cur.nameDraft.trim(),
+        shortName: cur.shortNameDraft.trim(),
+        entryUrl: cur.entryUrlDraft.trim(),
+        allowedHosts: hosts,
+      });
+      syncViewModeFromSnapshot(snapshot);
+      if (modal === cur) {
+        cur.nameDraft = "";
+        cur.shortNameDraft = "";
+        cur.entryUrlDraft = "";
+        cur.allowedHostsDraft = "";
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.saving = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#tpl-shortcut-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "prompt-templates") modal.shortcutDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#tpl-title-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "prompt-templates") modal.titleDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLTextAreaElement>("#tpl-content-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "prompt-templates") modal.contentDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+  });
+  document.querySelector("#tpl-cancel-edit-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "prompt-templates" || modal.saving) return;
+    modal.editingId = null;
+    modal.shortcutDraft = "";
+    modal.titleDraft = "";
+    modal.contentDraft = "";
+    modal.error = undefined;
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-edit-tpl-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "prompt-templates" || modal.saving) return;
+      const tpl = (state.promptTemplates ?? []).find((t) => t.id === btn.dataset.editTplId);
+      if (!tpl) return;
+      modal.editingId = tpl.id;
+      modal.shortcutDraft = tpl.shortcut;
+      modal.titleDraft = tpl.title;
+      modal.contentDraft = tpl.content;
+      modal.error = undefined;
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-delete-tpl-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "prompt-templates" || cur.saving) return;
+      const id = btn.dataset.deleteTplId;
+      if (!id) return;
+      cur.saving = true;
+      cur.error = undefined;
+      render();
+      try {
+        snapshot = await invoke<ManagerSnapshot>("delete_prompt_template", { id });
+        if (cur.editingId === id) {
+          cur.editingId = null;
+          cur.shortcutDraft = "";
+          cur.titleDraft = "";
+          cur.contentDraft = "";
+        }
+      } catch (err) {
+        if (modal === cur) cur.error = String(err);
+      } finally {
+        if (modal === cur) {
+          cur.saving = false;
+          render();
+        }
+      }
+    });
+  });
+  document.querySelector("#tpl-save-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "prompt-templates" || cur.saving) return;
+    cur.saving = true;
+    cur.error = undefined;
+    render();
+    try {
+      snapshot = await invoke<ManagerSnapshot>("save_prompt_template", {
+        id: cur.editingId,
+        shortcut: cur.shortcutDraft.trim(),
+        title: cur.titleDraft.trim(),
+        content: cur.contentDraft.trim(),
+      });
+      if (modal === cur) {
+        cur.editingId = null;
+        cur.shortcutDraft = "";
+        cur.titleDraft = "";
+        cur.contentDraft = "";
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.saving = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-dash-status]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "dashboard") return;
+      const next = btn.dataset.dashStatus as "all" | "alerts" | "available" | undefined;
+      if (!next) return;
+      dashboardStatusFilter = next;
+      modal.statusFilter = next;
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-dash-provider]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "dashboard") return;
+      const next = btn.dataset.dashProvider ?? "all";
+      dashboardProviderFilter = next;
+      modal.providerFilter = next;
+      render();
+    });
+  });
+  // GEN-23 (audit K2): the two chip rows are one status menu now.
+  document.querySelector<HTMLSelectElement>("#dash-status-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "dashboard") return;
+    const next = (ev.target as HTMLSelectElement).value as "all" | "alerts" | "available";
+    dashboardStatusFilter = next;
+    modal.statusFilter = next;
+    render();
+  });
+  document.querySelector("#dash-refresh-all-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "dashboard" || cur.refreshingAll) return;
+    dashboardRefreshingAll = true;
+    cur.refreshingAll = true;
+    render();
+    try {
+      snapshot = await invoke<ManagerSnapshot>("trigger_quota_sync");
+    } catch {
+    } finally {
+      dashboardRefreshingAll = false;
+      if (modal === cur) {
+        cur.refreshingAll = false;
+        render();
+      }
+    }
+  });
+  document.querySelectorAll<HTMLElement>("[data-dash-switch-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.dashSwitchProvider as ProviderId | undefined;
+      const uuid = btn.dataset.dashSwitchUuid;
+      if (!pid || !uuid) return;
+      await setModal({ kind: "none" });
+      viewMode = "provider";
+      clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+      const ok = await callCommand("switch_account", { providerId: pid, uuid });
+      if (ok && isMobilePlatform(state.platform)) {
+        const refreshed = snapshot?.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+        if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, state)) {
+          await setModal({ kind: "cue-auth", providerId: pid, uuid });
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-jump-hit-group]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gid = btn.dataset.jumpHitGroup;
+      const msgId = btn.dataset.jumpMsgId;
+      if (!gid || !msgId) return;
+      pendingScrollMessageId = msgId;
+      desktopSearchQuery = "";
+      mobileMessagesQuery = "";
+      clearUnreadForTarget(unreadKeyForGroup(gid));
+      if (isMobilePlatform(state.platform)) {
+        viewMode = "groups";
+        mobileGroupListOpen = false;
+      }
+      await callCommand("select_group_chat", { groupId: gid });
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-jump-hit-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.jumpHitProvider as ProviderId | undefined;
+      const uuid = btn.dataset.jumpHitUuid;
+      const topicId = btn.dataset.jumpHitTopic;
+      const msgId = btn.dataset.jumpMsgId;
+      if (!pid || !uuid || !msgId) return;
+      pendingScrollMessageId = msgId;
+      desktopSearchQuery = "";
+      mobileMessagesQuery = "";
+      clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+      directTopicsOpen = false;
+      if (topicId) {
+        try {
+          snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
+            providerId: pid,
+            uuid,
+            topicId,
+          });
+        } catch {
+        }
+      }
+      await callCommand("switch_account", { providerId: pid, uuid });
+      if (isMobilePlatform(state.platform)) {
+        const refreshed = snapshot?.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+        const ext = (snapshot?.externalAgents ?? []).find((e) => e.id === uuid);
+        if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, snapshot) || ext) {
+          await setModal({ kind: "cue-auth", providerId: pid, uuid });
+        }
+      }
+    });
+  });
+}
+
+function groupModalVisualSignature(s: ManagerSnapshot): string {
+  return JSON.stringify({
+    selectedProviderId: s.selectedProviderId,
+    activeGroupId: s.activeGroupId,
+    notice: s.notice,
+    conflicts: s.conflicts,
+    providers: s.providers.map((p) => [p.id, p.enabled, p.shortName]),
+    accounts: s.accounts.map((a) => [
+      a.providerId,
+      a.uuid,
+      a.alias,
+      a.authState,
+      a.avatarUrl,
+      a.cookieExpiresAtMs,
+      a.cookieSessionOnly,
+    ]),
+    accountErrors: s.accountErrors,
+    externalAgents: (s.externalAgents ?? []).map((e) => [
+      e.id,
+      e.kind,
+      e.name,
+      e.model,
+      e.command,
+    ]),
+    groupChats: s.groupChats.map((g) => {
+      const lastMsg = g.messages[g.messages.length - 1];
+      return [
+        g.id,
+        g.name,
+        g.members.length,
+        g.messages.length,
+        lastMsg ? [lastMsg.id, lastMsg.status, lastMsg.content.length] : null,
+      ];
+    }),
+  });
+}
+
+async function bootstrap(): Promise<void> {
+  // gen22: app start re-validates stored web-approval items against
+  // the watcher's (fresh, empty) live registry + runs the one-time
+  // pre-gen-20 migration — before any watcher listener can fire.
+  hiveWebWatchEnsureBoot();
+  await listen<ManagerSnapshot>("manager-state-changed", (event) => {
+    const prevSnapshot = snapshot;
+    const nextSnapshot = event.payload;
+    if (
+      modal.kind === "group" &&
+      !modal.saving &&
+      prevSnapshot &&
+      groupModalVisualSignature(prevSnapshot) === groupModalVisualSignature(nextSnapshot)
+    ) {
+      snapshot = nextSnapshot;
+      syncViewModeFromSnapshot(snapshot);
+      if (snapshot.activeAccount || !snapshot.switchingAccount) {
+        optimisticSwitching = null;
+      }
+      return;
+    }
+    saveScrollPosition();
+    snapshot = nextSnapshot;
+    syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
+    syncViewModeFromSnapshot(snapshot);
+    hivePublishShortcuts(snapshot);
+    if (snapshot.activeAccount || !snapshot.switchingAccount) {
+      optimisticSwitching = null;
+    }
+    render();
+    restoreScrollPosition();
+  });
+
+  await listen<DownloadNoticeEvent>("download-event", (event) => {
+    downloadToast = event.payload;
+    clearDownloadToastTimer();
+    rerenderPreservingScroll();
+    scheduleDownloadToastDismiss();
+  });
+
+  // gen8-A1: Web-mode downloads finished in the native layer are indexed
+  // into Media Vault ("Unduhan Web" section).
+  await listen<{
+    providerId: string;
+    uuid: string;
+    alias: string;
+    filename: string;
+    mimeType: string;
+    atMs: number;
+  }>("account-download-completed", (event) => {
+    try {
+      const list = hiveWebDownloadsLoad();
+      list.unshift({
+        name: event.payload.filename,
+        mime: event.payload.mimeType,
+        alias: event.payload.alias,
+        at: event.payload.atMs,
+      });
+      localStorage.setItem("v8.webdownloads.v1", JSON.stringify(list.slice(0, 100)));
+    } catch {
+      /* ignore */
+    }
+    if (hiveOverlay?.classList.contains("on")) {
+      const ti = hiveOverlay.querySelector(".ti");
+      if (ti && (ti.textContent ?? "").startsWith("Media Vault")) hiveRenderMedia();
+    }
+  });
+
+  // gen11: the native web watcher saw an approval prompt on an account's
+  // web page — collect it in the "Perlu kamu" room (the system
+  // notification itself is fired natively in Rust).
+  // gen20: the event now carries the prompt's fingerprint (`sig`);
+  // hiveWebApprovalsAdd drops re-emissions of a prompt Adam already
+  // dismissed from the room (same page state must not re-flag).
+  await listen<{
+    providerId: string;
+    uuid: string;
+    kind: string;
+    url: string;
+    sig?: string;
+    // gen27: periodic liveness re-emission of a still-pending prompt;
+    // handled exactly like a first emission here (live upsert + add,
+    // and the add is dismissal-guarded) minus the native notification,
+    // which Rust already skipped.
+    reconfirm?: boolean;
+    atMs: number;
+  }>("web-watch-approval", (event) => {
+    // gen22: the event IS the watcher's current state — record the
+    // live confirmation first, then store the item.
+    hiveWebWatchLiveUpsert(
+      event.payload.providerId,
+      event.payload.uuid,
+      event.payload.sig || "",
+    );
+    hiveWebApprovalsAdd({
+      providerId: event.payload.providerId,
+      uuid: event.payload.uuid,
+      kind: event.payload.kind || "approval",
+      url: event.payload.url || "",
+      sig: event.payload.sig || "",
+      atMs: event.payload.atMs || Date.now(),
+    });
+    hiveNeedsDraw();
+    // The room badge in the mobile header / Me hub reads from the
+    // snapshot-driven total plus this store; force a light re-render so
+    // the badge picks the new item up promptly.
+    render();
+  });
+
+  // gen20: the native watcher reports the prompt is gone (dismissed or
+  // handled on the page, or Adam opened the account and no prompt is
+  // present) — drop the room item for that account.
+  await listen<{
+    providerId: string;
+    uuid: string;
+  }>("web-watch-approval-cleared", (event) => {
+    // gen22: the prompt is gone — the live confirmation dies with it.
+    hiveWebWatchLiveRemove(event.payload.providerId, event.payload.uuid);
+    const before = hiveWebApprovalsLoad().length;
+    hiveWebApprovalsRemove(event.payload.providerId, event.payload.uuid);
+    if (hiveWebApprovalsLoad().length !== before) {
+      hiveNeedsDraw();
+      render();
+    }
+  });
+
+  const navigateNotificationTarget = async (target: NotificationClickTarget) => {
+    if (!target) return;
+    if (modal.kind !== "none") {
+      await setModal({ kind: "none" });
+    }
+    if (target.kind === "group" && target.groupId) {
+      clearUnreadForTarget(unreadKeyForGroup(target.groupId));
+      viewMode = "groups";
+      if (snapshot && isMobilePlatform(snapshot.platform)) {
+        mobileTab = "messages";
+        mobileGroupListOpen = false;
+      } else {
+        desktopTab = "chats";
+      }
+      forceChatScrollBottomKeys.add(`group:${target.groupId}`);
+      await callCommand("select_group_chat", { groupId: target.groupId });
+      return;
+    }
+    if (target.kind === "direct" && target.providerId && target.accountUuid) {
+      const pid = target.providerId as ProviderId;
+      clearUnreadForTarget(unreadKeyForAccount(pid, target.accountUuid));
+      viewMode = "provider";
+      directTopicsOpen = false;
+      if (snapshot && !isMobilePlatform(snapshot.platform)) {
+        desktopTab = "chats";
+      }
+      const ok = await callCommand("switch_account", {
+        providerId: pid,
+        uuid: target.accountUuid,
+      });
+      if (ok && snapshot && isMobilePlatform(snapshot.platform)) {
+        const refreshed = snapshot.accounts.find(
+          (a) => a.providerId === pid && a.uuid === target.accountUuid
+        );
+        const ext = (snapshot.externalAgents ?? []).find((e) => e.id === target.accountUuid);
+        if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, snapshot) || ext) {
+          await setModal({ kind: "cue-auth", providerId: pid, uuid: target.accountUuid });
+        }
+      }
+    }
+  };
+
+  await listen<NotificationClickTarget>("notification-open-target", (event) => {
+    void navigateNotificationTarget(event.payload);
+  });
+
+  // ---- gen12: share into Hive + home-screen shortcuts ----
+  type HiveSharePayload = {
+    kind: string;
+    text?: string;
+    subject?: string;
+    imagePath?: string;
+    imageName?: string;
+    mimeType?: string;
+    atMs?: number;
+  };
+  let hiveShareSheetEl: HTMLElement | null = null;
+  const hiveCloseShareSheet = () => {
+    hiveShareSheetEl?.remove();
+    hiveShareSheetEl = null;
+  };
+
+  const deliverShareToAccount = async (
+    share: HiveSharePayload,
+    acc: AccountRecord,
+  ): Promise<void> => {
+    const pid = acc.providerId;
+    const uuid = acc.uuid;
+    const prov = snapshot?.providers.find((p) => p.id === pid);
+    const name = resolveAccountDisplayName(acc, prov);
+    if (share.kind === "image") {
+      // Direct chat on muse/hark can carry the image as a real
+      // attachment; everywhere else it lands in Media Vault (the
+      // receiver already saved a public Downloads copy) — a web page
+      // composer has no honest file-drop path from outside.
+      if (
+        usesNativeDirectStage(acc) &&
+        (pid === "muse" || pid === "hark") &&
+        share.imagePath
+      ) {
+        try {
+          const file = await invoke<{
+            name: string;
+            mimeType: string;
+            dataBase64: string;
+            size: number;
+          }>("read_shared_file", { path: share.imagePath });
+          const key = `${pid}:${uuid}`;
+          const arr = directAttachedFiles[key] ?? (directAttachedFiles[key] = []);
+          arr.push({
+            name: file.name,
+            mimeType: file.mimeType,
+            size: file.size,
+            isBinary: true,
+            dataBase64: file.dataBase64,
+            previewDataUrl: `data:${file.mimeType};base64,${file.dataBase64}`,
+          });
+          await navigateNotificationTarget({
+            kind: "direct",
+            providerId: pid,
+            accountUuid: uuid,
+            groupId: null,
+          });
+          hiveToast(true, t("Gambar terlampir di draf {0}", name));
+          return;
+        } catch {
+          /* fall through to the vault */
+        }
+      }
+      try {
+        const list = hiveWebDownloadsLoad();
+        list.unshift({
+          name: share.imageName || "shared-image",
+          mime: share.mimeType || "image/jpeg",
+          alias: name,
+          at: Date.now(),
+        });
+        localStorage.setItem("v8.webdownloads.v1", JSON.stringify(list.slice(0, 100)));
+      } catch {
+        /* ignore */
+      }
+      hiveToast(true, t("Gambar disimpan ke Media Vault"));
+      return;
+    }
+    const text = (share.text ?? "").trim();
+    if (!text) return;
+    if (usesNativeDirectStage(acc)) {
+      const key = `${pid}:${uuid}`;
+      const cur = cueDirectDrafts[key] ?? "";
+      cueDirectDrafts[key] = cur ? `${cur}\n${text}` : text;
+      await navigateNotificationTarget({
+        kind: "direct",
+        providerId: pid,
+        accountUuid: uuid,
+        groupId: null,
+      });
+    } else {
+      await navigateNotificationTarget({
+        kind: "direct",
+        providerId: pid,
+        accountUuid: uuid,
+        groupId: null,
+      });
+      await invoke("queue_web_composer_text", {
+        providerId: pid,
+        uuid,
+        text,
+      }).catch(() => undefined);
+    }
+    hiveToast(true, t("Terkirim ke draf {0}", name));
+  };
+
+  const hiveShowShareSheet = (share: HiveSharePayload) => {
+    hiveCloseShareSheet();
+    const accounts = snapshot?.accounts ?? [];
+    if (accounts.length === 0) {
+      hiveToast(false, t("Belum ada akun di Hive"));
+      return;
+    }
+    const preview =
+      share.kind === "image"
+        ? `🖼 ${share.imageName || t("Gambar")}`
+        : (share.text ?? "").trim().slice(0, 140);
+    const rows = accounts
+      .map((acc, idx) => {
+        const prov = snapshot?.providers.find((p) => p.id === acc.providerId);
+        const name = resolveAccountDisplayName(acc, prov);
+        const mode = usesNativeDirectStage(acc) ? "Direct" : "Web";
+        // GEN-23 (audit S3+S8): the share sheet used to be a THIRD
+        // avatar system (pastel initial circles) and printed the
+        // provider's raw name ("小豆 · Direct" leaked Mandarin). It
+        // now renders the same hex avatar as Messages/Contacts and
+        // the localized provider short name.
+        const presence = snapshot ? resolveAccountPresence(snapshot, acc) : null;
+        const quotaState = resolveQuotaState(acc);
+        return `<button class="hive-share-row" type="button" data-share-acc="${idx}">
+          <span class="hive-share-avatar">${renderHexAvatarHtml({
+            pct: presence ? hiveRemainingPct(acc, presence, quotaState) : hivePctFromAccount(acc),
+            status: presence ? hiveQuotaStatus(acc, presence, quotaState) : null,
+            imgUrl: resolveAccountAvatarUrl(acc),
+            providerId: acc.providerId,
+            initial: computeAvatarText(acc),
+            size: "sm",
+            blobSeed: acc.uuid,
+            blobColor: hiveAccountColor(acc),
+          })}</span>
+          <span class="hive-share-main">
+            <span class="hive-share-name">${escapeHtml(name)}</span>
+            <span class="hive-share-sub">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)} · ${mode}</span>
+          </span>
+        </button>`;
+      })
+      .join("");
+    const el = document.createElement("div");
+    el.className = "hive-share-backdrop";
+    el.innerHTML = `
+      <div class="hive-share-sheet" role="dialog" aria-modal="true">
+        <div class="hive-share-title">${escapeHtml(t("Kirim ke akun mana?"))}</div>
+        ${preview ? `<div class="hive-share-preview">${escapeHtml(preview)}</div>` : ""}
+        <div class="hive-share-list">${rows}</div>
+        <button class="hive-share-cancel" type="button">${escapeHtml(t("Batal"))}</button>
+      </div>`;
+    el.addEventListener("click", (e) => {
+      if (e.target === el) hiveCloseShareSheet();
+    });
+    el.querySelector(".hive-share-cancel")?.addEventListener("click", hiveCloseShareSheet);
+    el.querySelectorAll<HTMLElement>("[data-share-acc]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const acc = accounts[Number(row.dataset.shareAcc)];
+        hiveCloseShareSheet();
+        if (acc) void deliverShareToAccount(share, acc);
+      });
+    });
+    document.body.appendChild(el);
+    hiveShareSheetEl = el;
+  };
+
+  await listen<HiveSharePayload>("share-received", (event) => {
+    hiveShowShareSheet(event.payload);
+  });
+
+  await listen<{
+    target: string;
+    providerId?: string;
+    uuid?: string;
+  }>("shortcut-open", (event) => {
+    const p = event.payload;
+    if (p.target === "needsyou") {
+      openHivePanel("needsyou");
+      return;
+    }
+    if (p.target === "account" && p.providerId && p.uuid) {
+      void navigateNotificationTarget({
+        kind: "direct",
+        providerId: p.providerId,
+        accountUuid: p.uuid,
+        groupId: null,
+      });
+    }
+  });
+
+  // gen12: keep the long-press icon shortcuts in sync with the
+  // account list (first 4 accounts, platform-capped). Signature
+  // throttle: only republish when the visible set actually changes.
+  let hiveShortcutSig = "";
+  function hivePublishShortcuts(snap: ManagerSnapshot | null): void {
+    if (!snap || !isMobilePlatform(snap.platform)) return;
+    const list = (snap.accounts ?? []).slice(0, 4).map((acc) => ({
+      providerId: acc.providerId,
+      uuid: acc.uuid,
+      label: resolveAccountDisplayName(
+        acc,
+        snap.providers.find((p) => p.id === acc.providerId),
+      ),
+    }));
+    const sig = list.map((a) => `${a.providerId}:${a.uuid}:${a.label}`).join("|");
+    if (sig === hiveShortcutSig) return;
+    hiveShortcutSig = sig;
+    void invoke("publish_account_shortcuts", { accounts: list }).catch(
+      () => undefined,
+    );
+  }
+
+  await listen<AiReplyNotificationPayload>("ai-reply-notify", (event) => {
+    const p = event.payload;
+    const isFocused = document.hasFocus();
+    const viewingSameGroup = Boolean(
+      snapshot &&
+        p.kind === "group" &&
+        p.groupId &&
+        viewMode === "groups" &&
+        snapshot.activeGroupId === p.groupId &&
+        (!isMobilePlatform(snapshot.platform) || !mobileGroupListOpen)
+    );
+    const viewingSameDirect = Boolean(
+      snapshot &&
+        p.kind === "direct" &&
+        p.providerId &&
+        p.accountUuid &&
+        viewMode === "provider" &&
+        snapshot.activeAccount?.providerId === p.providerId &&
+        snapshot.activeAccount?.uuid === p.accountUuid &&
+        (!isMobilePlatform(snapshot.platform) || modal.kind === "cue-auth")
+    );
+    if (p.kind !== "test") {
+      const shouldAddUnread =
+        p.kind === "group"
+          ? !(isFocused && viewingSameGroup)
+          : p.kind === "direct"
+            ? !(isFocused && viewingSameDirect)
+            : false;
+      if (shouldAddUnread) {
+        if (p.kind === "group" && p.groupId) {
+          incrementUnreadForTarget(unreadKeyForGroup(p.groupId));
+          rerenderPreservingScroll();
+        } else if (p.kind === "direct" && p.providerId && p.accountUuid) {
+          incrementUnreadForTarget(unreadKeyForAccount(p.providerId, p.accountUuid));
+          rerenderPreservingScroll();
+        }
+      }
+    }
+    if (p.kind !== "test" && p.onlyWhenBackground && isFocused && (viewingSameGroup || viewingSameDirect)) {
+      return;
+    }
+    if (p.playSound) {
+      playReplyNotificationSound(p.kind === "test");
+    }
+  });
+
+  await listen<UpdateProgressEvent>("update-progress", (event) => {
+    const evt = event.payload;
+    updateState.progress = evt;
+    if (evt.stage === "error") {
+      updateState.error = evt.message;
+    }
+    if (modal.kind !== "update") {
+      return;
+    }
+    const barEl = document.querySelector<HTMLElement>("#update-progress-bar");
+    const textEl = document.querySelector<HTMLElement>("#update-progress-text");
+    const pctEl = document.querySelector<HTMLElement>("#update-progress-pct");
+    if (barEl && textEl && pctEl && lastRenderedUpdateStage === evt.stage && evt.stage !== "error") {
+      textEl.textContent = tBackend(evt.message);
+      pctEl.textContent = formatProgressSummary(evt);
+      if (evt.percent === null) {
+        barEl.classList.add("indeterminate");
+        barEl.style.width = "";
+      } else {
+        barEl.classList.remove("indeterminate");
+        barEl.style.width = `${Math.max(0, Math.min(100, evt.percent))}%`;
+      }
+      return;
+    }
+    lastRenderedUpdateStage = evt.stage;
+    rerenderPreservingScroll();
+  });
+
+  // GEN-25: the same native progress stream drives the Saya banner
+  // while a Hive (Drive) update downloads. Light DOM patch for the
+  // bar; a stage change re-renders.
+  await listen<UpdateProgressEvent>("update-progress", (event) => {
+    if (hiveUpdate.status !== "downloading") return;
+    const evt = event.payload;
+    if (evt.stage === "error") {
+      hiveUpdate.status = "error";
+      rerenderPreservingScroll();
+      return;
+    }
+    hiveUpdate.progress = evt;
+    const barEl = document.querySelector<HTMLElement>("#hive-update-bar");
+    const pctEl = document.querySelector<HTMLElement>("#hive-update-pct");
+    if (barEl && pctEl && evt.percent !== null) {
+      barEl.classList.remove("indeterminate");
+      barEl.style.width = `${Math.max(0, Math.min(100, evt.percent))}%`;
+      pctEl.textContent = `${evt.percent}%`;
+      return;
+    }
+    rerenderPreservingScroll();
+  });
+
+  document.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const anchor = target?.closest<HTMLAnchorElement>("a.md-link[href], a.group-media-file[href], a.group-media-img-link[href]");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href") ?? "";
+    if (/^https?:\/\//i.test(href)) {
+      ev.preventDefault();
+      void invoke("open_external_url", { url: href });
+    }
+  });
+
+  window.addEventListener("keydown", async (ev) => {
+    if (
+      snapshot &&
+      !isMobilePlatform(snapshot.platform) &&
+      (ev.metaKey || ev.ctrlKey) &&
+      !ev.altKey
+    ) {
+      const isZoomIn =
+        ev.key === "=" || ev.key === "+" || ev.code === "Equal" || ev.code === "NumpadAdd";
+      const isZoomOut =
+        ev.key === "-" || ev.key === "_" || ev.code === "Minus" || ev.code === "NumpadSubtract";
+      const isZoomReset = ev.key === "0" || ev.code === "Digit0" || ev.code === "Numpad0";
+      if ((isZoomIn || isZoomOut || isZoomReset) && (!ev.shiftKey || isZoomIn)) {
+        ev.preventDefault();
+        const baseZoom =
+          modal.kind === "settings"
+            ? modal.uiZoomPercent
+            : clampUiZoomPercent(snapshot.settings.uiZoomPercent);
+        const nextZoom = isZoomReset
+          ? 100
+          : clampUiZoomPercent(baseZoom + (isZoomIn ? UI_ZOOM_STEP : -UI_ZOOM_STEP));
+        if (modal.kind === "settings") {
+          modal.uiZoomPercent = nextZoom;
+          const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
+          if (slider) slider.value = String(nextZoom);
+          const pctEl = document.querySelector("#modal-ui-zoom-pct");
+          if (pctEl) pctEl.textContent = `${nextZoom}%`;
+          document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
+            btn.classList.toggle("active", Number(btn.dataset.uiZoomPreset) === nextZoom);
+          });
+        }
+        void applyFrontendUiZoom(nextZoom, true);
+        return;
+      }
+    }
+    if (modal.kind !== "none") {
+      if (
+        ev.key === "Escape" &&
+        !(modal.kind === "add" && modal.saving) &&
+        !(modal.kind === "rename" && modal.saving) &&
+        !(modal.kind === "group" && modal.saving) &&
+        !(modal.kind === "group-knowledge" && modal.saving) &&
+        !(modal.kind === "external-agents" && modal.saving) &&
+        !(modal.kind === "custom-provider" && modal.saving) &&
+        !(modal.kind === "prompt-templates" && modal.saving) &&
+        !(modal.kind === "settings" && modal.saving) &&
+        !(
+          modal.kind === "sync" &&
+          (modal.lanShareBusy ||
+            modal.lanPullBusy ||
+            modal.lanScanBusy ||
+            modal.webdavAutoSaving ||
+            modal.fileExportBusy ||
+            modal.fileImportBusy)
+        ) &&
+        !(modal.kind === "update" && updateState.installing)
+      ) {
+        ev.preventDefault();
+        await setModal({ kind: "none" });
+      }
+      return;
+    }
+    const target = ev.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey) {
+      const digit = parseInt(ev.key, 10);
+      if (!isNaN(digit) && digit >= 1 && digit <= 9) {
+        ev.preventDefault();
+        if (!snapshot) return;
+        const providerAccounts = snapshot.accounts.filter(
+          (a) => a.providerId === snapshot!.selectedProviderId
+        );
+        const targetAcc = providerAccounts[digit - 1];
+        if (targetAcc && !isSameKey(snapshot.activeAccount, targetAcc)) {
+          const alreadyWarm = snapshot.warmAccounts.some(
+            (k) =>
+              k.providerId === targetAcc.providerId && k.uuid === targetAcc.uuid
+          );
+          await callCommand(
+            "switch_account",
+            { providerId: targetAcc.providerId, uuid: targetAcc.uuid },
+            alreadyWarm ? null : { providerId: targetAcc.providerId, uuid: targetAcc.uuid }
+          );
+        }
+        return;
+      }
+      if (
+        ev.key === "ArrowUp" ||
+        ev.key === "ArrowDown" ||
+        ev.key === "[" ||
+        ev.key === "]"
+      ) {
+        ev.preventDefault();
+        if (!snapshot) return;
+        const providerAccounts = snapshot.accounts.filter(
+          (a) => a.providerId === snapshot!.selectedProviderId
+        );
+        if (providerAccounts.length <= 1) return;
+        const curIdx = providerAccounts.findIndex((a) =>
+          isSameKey(snapshot!.activeAccount, a)
+        );
+        const delta = ev.key === "ArrowUp" || ev.key === "[" ? -1 : 1;
+        const nextIdx =
+          (curIdx + delta + providerAccounts.length) % providerAccounts.length;
+        const targetAcc = providerAccounts[nextIdx];
+        if (targetAcc && !isSameKey(snapshot.activeAccount, targetAcc)) {
+          const alreadyWarm = snapshot.warmAccounts.some(
+            (k) =>
+              k.providerId === targetAcc.providerId && k.uuid === targetAcc.uuid
+          );
+          await callCommand(
+            "switch_account",
+            { providerId: targetAcc.providerId, uuid: targetAcc.uuid },
+            alreadyWarm ? null : { providerId: targetAcc.providerId, uuid: targetAcc.uuid }
+          );
+        }
+      }
+    }
+  });
+
+  snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+  document.documentElement.dataset.platform = snapshot.platform;
+  syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
+  applyTheme();
+  await syncNativeLanguage();
+  syncViewModeFromSnapshot(snapshot);
+  if (isMobilePlatform(snapshot.platform)) {
+    const syncIosViewport = () => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const keyboardVisible = vv.height < window.innerHeight - 80;
+      if (keyboardVisible) {
+        document.documentElement.style.setProperty("--ios-vv-height", `${Math.round(vv.height)}px`);
+        document.documentElement.style.setProperty(
+          "--ios-vv-top",
+          `${Math.max(0, Math.round(vv.offsetTop))}px`
+        );
+      } else {
+        document.documentElement.style.removeProperty("--ios-vv-height");
+        document.documentElement.style.removeProperty("--ios-vv-top");
+      }
+    };
+    const handleRotateOrResize = () => {
+      window.scrollTo(0, 0);
+      syncIosViewport();
+    };
+    syncIosViewport();
+    window.visualViewport?.addEventListener("resize", syncIosViewport);
+    window.visualViewport?.addEventListener("scroll", syncIosViewport);
+    window.addEventListener("resize", handleRotateOrResize);
+    window.addEventListener("orientationchange", () => {
+      handleRotateOrResize();
+      window.setTimeout(handleRotateOrResize, 120);
+      window.setTimeout(handleRotateOrResize, 350);
+    });
+    document.addEventListener("focusout", () => {
+      window.setTimeout(handleRotateOrResize, 60);
+    });
+  }
+  render();
+  syncDesktopLeftPaneWidthToBackend(true);
+  scheduleDesktopLayoutSyncAfterZoom();
+  let lastDesktopDrawerEligible = canShowDesktopDrawer();
+  const handleDesktopLayoutChange = () => {
+    if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+    const nextEligible = canShowDesktopDrawer();
+    if (nextEligible !== lastDesktopDrawerEligible) {
+      lastDesktopDrawerEligible = nextEligible;
+      rerenderPreservingScroll();
+    } else {
+      applyDesktopSidebarDom(false);
+    }
+    syncDesktopLeftPaneWidthToBackend(false);
+  };
+  window.addEventListener("resize", handleDesktopLayoutChange);
+  window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
+  void refreshProxyHealth(snapshot.selectedProviderId);
+  setTimeout(() => {
+    void runCheckForUpdates(true);
+  }, 3000);
+  // GEN-25: silent Hive (Drive manifest) update check — throttled to
+  // once per 6h; failures are no-ops. The banner lives on Saya.
+  setTimeout(() => {
+    hiveMaybeAutoCheckUpdate();
+  }, 4500);
+  window.setInterval(() => {
+    void maybeAutoCheckForUpdates();
+  }, 30 * 60 * 1000);
+  window.addEventListener("focus", () => {
+    if (clearUnreadForActiveSelection(snapshot)) {
+      rerenderPreservingScroll();
+    }
+    void maybeAutoCheckForUpdates();
+  });
+  window.addEventListener("blur", () => {
+    hideQuotaHoverPopover();
+  });
+  document.addEventListener("mousedown", () => {
+    hideQuotaHoverPopover();
+  });
+  document.addEventListener(
+    "scroll",
+    (ev) => {
+      if (!activeQuotaHoverKey || Date.now() < suppressQuotaScrollHideUntil) return;
+      const target = ev.target as HTMLElement | null;
+      if (target && target.closest?.(".wx-list-scroll, .account-list")) {
+        hideQuotaHoverPopover();
+      }
+    },
+    true
+  );
+  document.addEventListener("mouseover", (ev) => {
+    if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+    const strip = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-quota-hover-provider][data-quota-hover-uuid]"
+    );
+    if (!strip) return;
+    showQuotaHoverPopover(strip);
+  });
+  document.addEventListener("mouseout", (ev) => {
+    if (!activeQuotaHoverKey) return;
+    const strip = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-quota-hover-provider][data-quota-hover-uuid]"
+    );
+    if (!strip || !strip.isConnected) return;
+    const rel = ev.relatedTarget as HTMLElement | null;
+    if (rel && strip.contains(rel)) return;
+    hideQuotaHoverPopover();
+  });
+
+  window.addEventListener("online", () => {
+    void maybeAutoCheckForUpdates();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (clearUnreadForActiveSelection(snapshot)) {
+        rerenderPreservingScroll();
+      }
+      void maybeAutoCheckForUpdates();
+    }
+  });
+}
+
+import "./hive.css";
+
+/* =====================================================================
+   HIVE ADDONS — features first built on the patch line, now native source:
+   Media Vault (v6), completion notifications (v11) + direct-reply
+   poller (v12), composer attach button (v7), account photos (v16),
+   collapsible Advanced in Me (v17).
+   localStorage keys intentionally match the mod builds so existing user
+   data carries over: v11.ntf / v16.avatars.v1 / v17.adv.
+   GEN-24 PRUNING (Adam's call, GEN24_BRIEF §3): Spaces and the Task
+   Board (Papan Tugas) are REMOVED — surfaces, entry points and their
+   locally stored content (v6.spaces.v1 / v9.tasks.v1, cleared below).
+   ===================================================================== */
+
+/* GEN-24: the pruned features' local stores go with them. */
+try {
+  localStorage.removeItem("v6.spaces.v1");
+  localStorage.removeItem("v9.tasks.v1");
+} catch {
+  /* storage unavailable: nothing to clean */
+}
+
+/* ---------- GEN-24 motion discipline (HDL 1.2 + Adam's budget) ----------
+   Mascot motion is CSS transform/opacity only. It must also STOP
+   costing anything when nobody can see it: one shared
+   IntersectionObserver pauses .hive-motion elements off-screen, a
+   visibility listener pauses everything while the app is hidden,
+   and the GEN-24 CSS block kills the animations entirely under
+   prefers-reduced-motion. No animation libraries, no rAF loops. */
+const hiveMotionObserver =
+  typeof IntersectionObserver !== "undefined"
+    ? new IntersectionObserver(
+        (entries) => {
+          for (const en of entries) {
+            (en.target as HTMLElement).classList.toggle(
+              "hive-motion-off",
+              !en.isIntersecting
+            );
+          }
+        },
+        { threshold: 0.05 }
+      )
+    : null;
+
+function hiveInitBeeMotion(): void {
+  if (!hiveMotionObserver) return;
+  hiveMotionObserver.disconnect();
+  document
+    .querySelectorAll<HTMLElement>(".hive-motion")
+    .forEach((el) => hiveMotionObserver.observe(el));
+}
+
+document.addEventListener("visibilitychange", () => {
+  document.body?.classList.toggle("hive-doc-hidden", document.hidden);
+});
+
+type HivePanelTab = "media" | "avatars" | "server" | "needsyou";
+
+interface HiveMediaItem {
+  kind?: string;
+  url?: string;
+  name?: string;
+}
+
+interface HiveMsgLike {
+  content?: string;
+  media?: HiveMediaItem[];
+  id?: string;
+  role?: string;
+  status?: string;
+}
+
+const hiveQ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document): T | null =>
+  r.querySelector<T>(s);
+const hiveQA = <T extends Element = HTMLElement>(s: string, r: ParentNode = document): T[] =>
+  Array.from(r.querySelectorAll<T>(s));
+const hiveEsc = (s: unknown): string => escapeHtml(String(s ?? ""));
+
+let hiveOverlay: HTMLElement | null = null;
+
+function hiveEnsureOverlay(): HTMLElement {
+  if (hiveOverlay) return hiveOverlay;
+  const ov = document.createElement("div");
+  ov.id = "v6ov";
+  ov.innerHTML = `
+    <div class="bk"></div>
+    <div class="pn">
+      <div class="hd">
+        <span class="ti">Hive</span>
+        <button class="x" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <div class="tb">
+        <button data-t="needsyou" type="button">Perlu kamu</button>
+        <button data-t="media" type="button">Media Vault</button>
+        <button data-t="avatars" type="button">Foto Akun</button>
+        <button data-t="server" type="button">Server</button>
+      </div>
+      <div class="bd"></div>
+    </div>`;
+  document.body.appendChild(ov);
+  hiveQ(".bk", ov)?.addEventListener("click", () => hiveClosePanel());
+  hiveQ(".x", ov)?.addEventListener("click", () => hiveClosePanel());
+  hiveQA("[data-t]", ov).forEach((b) =>
+    b.addEventListener("click", () => openHivePanel(b.dataset.t as HivePanelTab))
+  );
+  hiveOverlay = ov;
+  return ov;
+}
+
+function hiveClosePanel(): void {
+  hiveOverlay?.classList.remove("on");
+}
+
+function hivePanelHead(title: string): void {
+  const ov = hiveEnsureOverlay();
+  const ti = hiveQ(".ti", ov);
+  if (ti) ti.textContent = title;
+}
+
+function hivePanelBody(): HTMLElement {
+  const ov = hiveEnsureOverlay();
+  return hiveQ(".bd", ov) as HTMLElement;
+}
+
+function openHivePanel(tab: HivePanelTab): void {
+  const ov = hiveEnsureOverlay();
+  ov.classList.add("on");
+  // GEN-26 (audit T1): Perlu kamu is a decision-only sheet — the
+  // four-pill mini-hub tab bar hides in this mode (those doors live
+  // in the Saya tab). Other panels keep the tab bar.
+  ov.classList.toggle("ny-mode", tab === "needsyou");
+  hiveQA("[data-t]", ov).forEach((b) => b.classList.toggle("on", b.dataset.t === tab));
+  hiveNeedsOn = tab === "needsyou";
+  if (tab === "needsyou") hiveRenderNeedsYou();
+  else if (tab === "media") hiveRenderMedia();
+  else if (tab === "server") hiveRenderServer();
+  else hiveRenderAvatars();
+}
+
+/* ---------- shared message walking (Media Vault) ---------- */
+
+function hiveWalkMessages(cb: (msg: HiveMsgLike, source: string) => void): void {
+  const snap = snapshot;
+  if (!snap) return;
+  try {
+    for (const g of snap.groupChats ?? []) {
+      for (const msg of g.messages ?? []) cb(msg as HiveMsgLike, "Grup: " + g.name);
+    }
+    for (const dc of snap.cueDirectChats ?? []) {
+      for (const msg of dc.messages ?? []) cb(msg as HiveMsgLike, "Chat langsung");
+      for (const topic of dc.archivedTopics ?? []) {
+        for (const msg of topic.messages ?? []) cb(msg as HiveMsgLike, "Chat langsung");
+      }
+    }
+  } catch {
+    /* snapshot shape drift must never break the panels */
+  }
+}
+
+/* ---------- Perlu kamu / Needs you (GEN-10) ----------
+   A dedicated room that collects everything waiting on Adam, OpenBot
+   style: failed sends awaiting retry, direct-protocol approvals paused
+   in Rust (waiting_approval), and accounts that need a fresh sign-in.
+   Every item is wired to a REAL state in the snapshot and a REAL
+   command — nothing is decorative:
+   - approval buttons call resolve_direct_approval (the same command
+     the old in-chat card used, with the item's own provider/uuid/msgId);
+   - retry buttons call retry_direct_message for direct chats; group
+     failures jump to the group, where the group retry lives;
+   - sign-in items jump to the account, whose stage offers re-login. */
+
+interface HiveNeedsApproval {
+  providerId: string;
+  uuid: string;
+  msgId: string;
+  accountLabel: string;
+  summary: string;
+  options: DirectApprovalOption[];
+  createdAtMs: number;
+}
+
+interface HiveNeedsFailed {
+  providerId: string;
+  uuid: string;
+  msgId: string;
+  accountLabel: string;
+  promptSnippet: string;
+  errorText: string;
+  createdAtMs: number;
+}
+
+interface HiveNeedsGroupFailed {
+  groupId: string;
+  groupName: string;
+  senderName: string;
+  msgId: string;
+  errorText: string;
+  createdAtMs: number;
+}
+
+interface HiveNeedsSignin {
+  acc: AccountRecord;
+  providerName: string;
+  issueText: string;
+}
+
+interface HiveNeedsWebApproval {
+  providerId: string;
+  uuid: string;
+  accountLabel: string;
+  kind: string;
+  sig: string;
+  createdAtMs: number;
+}
+
+interface HiveNeedsData {
+  approvals: HiveNeedsApproval[];
+  webApprovals: HiveNeedsWebApproval[];
+  failed: HiveNeedsFailed[];
+  groupFailed: HiveNeedsGroupFailed[];
+  signins: HiveNeedsSignin[];
+  total: number;
+}
+
+let hiveNeedsOn = false;
+
+function hiveNeedsAccountLabel(state: ManagerSnapshot, providerId: string, uuid: string): string {
+  const acc = state.accounts.find((a) => a.providerId === providerId && a.uuid === uuid);
+  if (acc) {
+    const prov = state.providers.find((p) => p.id === acc.providerId);
+    return prov ? resolveAccountDisplayName(acc, prov) : acc.alias || acc.uuid;
+  }
+  const ext = (state.externalAgents ?? []).find((e) => e.id === uuid);
+  if (ext) return ext.name;
+  return uuid;
+}
+
+function collectNeedsYou(state: ManagerSnapshot): HiveNeedsData {
+  const approvals: HiveNeedsApproval[] = [];
+  const failed: HiveNeedsFailed[] = [];
+  for (const dc of state.cueDirectChats ?? []) {
+    const providerId = dc.providerId ?? "cue";
+    const msgs = dc.messages ?? [];
+    const label = hiveNeedsAccountLabel(state, providerId, dc.accountUuid);
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.status === "waiting_approval" && m.pendingApproval) {
+        approvals.push({
+          providerId,
+          uuid: dc.accountUuid,
+          msgId: m.id,
+          accountLabel: label,
+          summary: m.pendingApproval.summary,
+          options: m.pendingApproval.options,
+          createdAtMs: m.createdAtMs,
+        });
+      } else if (m.status === "error") {
+        let promptSnippet = "";
+        for (let j = i - 1; j >= 0; j--) {
+          if (msgs[j].role === "user") {
+            promptSnippet = msgs[j].content;
+            break;
+          }
+        }
+        failed.push({
+          providerId,
+          uuid: dc.accountUuid,
+          msgId: m.id,
+          accountLabel: label,
+          promptSnippet,
+          errorText: m.error ? tBackend(m.error) : "",
+          createdAtMs: m.createdAtMs,
+        });
+      }
+    }
+  }
+  const groupFailed: HiveNeedsGroupFailed[] = [];
+  for (const g of state.groupChats ?? []) {
+    for (const m of g.messages ?? []) {
+      if (m.status === "error") {
+        groupFailed.push({
+          groupId: g.id,
+          groupName: g.name,
+          senderName: m.senderName ?? "",
+          msgId: m.id,
+          errorText: m.error ? tBackend(m.error) : "",
+          createdAtMs: m.createdAtMs,
+        });
+      }
+    }
+  }
+  const signins: HiveNeedsSignin[] = [];
+  const seenSignin = new Set<string>();
+  const pushSignin = (acc: AccountRecord, issueText: string): void => {
+    const key = `${acc.providerId}:${acc.uuid}`;
+    if (seenSignin.has(key)) return;
+    seenSignin.add(key);
+    const prov = state.providers.find((p) => p.id === acc.providerId);
+    signins.push({
+      acc,
+      providerName: prov ? localizeProviderShortName(prov) : acc.providerId,
+      issueText,
+    });
+  };
+  for (const acc of state.accounts) {
+    if (acc.authState === "logged_out") pushSignin(acc, t("登录已失效"));
+  }
+  // An account whose latest direct turn bounced with needs_auth needs a
+  // fresh sign-in even if its stored authState has not flipped yet.
+  for (const dc of state.cueDirectChats ?? []) {
+    const msgs = dc.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") continue;
+      if (msgs[i].status === "needs_auth") {
+        const acc = state.accounts.find(
+          (a) => a.providerId === (dc.providerId ?? "cue") && a.uuid === dc.accountUuid
+        );
+        if (acc) pushSignin(acc, t("需重新授权"));
+      }
+      break;
+    }
+  }
+  // gen11: web-watch approvals (native watcher in the account WebView)
+  // live in their own local store, fed by the "web-watch-approval" app
+  // event — they are not part of the Rust snapshot.
+  // gen22: only items the watcher CURRENTLY confirms may show —
+  // hiveWebApprovalsLiveList() prunes unconfirmed stored items on
+  // every collection (room open / badge count), so stale flags from
+  // the pre-gen-20 detector cannot linger.
+  const webApprovals: HiveNeedsWebApproval[] = hiveWebApprovalsLiveList().map((it) => ({
+    providerId: it.providerId,
+    uuid: it.uuid,
+    accountLabel: hiveNeedsAccountLabel(state, it.providerId, it.uuid),
+    kind: it.kind,
+    sig: it.sig ?? "",
+    createdAtMs: it.atMs,
+  }));
+  approvals.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  failed.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  groupFailed.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return {
+    approvals,
+    webApprovals,
+    failed,
+    groupFailed,
+    signins,
+    total:
+      approvals.length + webApprovals.length + failed.length + groupFailed.length + signins.length,
+  };
+}
+
+
+
+function hiveNeedsDraw(): void {
+  if (hiveNeedsOn && hiveOverlay?.classList.contains("on")) hiveRenderNeedsYou();
+}
+
+async function hiveNeedsOpenAccount(providerId: string, uuid: string, msgId?: string): Promise<void> {
+  hiveClosePanel();
+  hiveNeedsOn = false;
+  if (modal.kind !== "none") {
+    await setModal({ kind: "none" });
+  }
+  if (msgId) pendingScrollMessageId = msgId;
+  const pid = providerId as ProviderId;
+  clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+  viewMode = "provider";
+  directTopicsOpen = false;
+  if (snapshot && !isMobilePlatform(snapshot.platform)) {
+    desktopTab = "chats";
+  }
+  const ok = await callCommand("switch_account", { providerId: pid, uuid });
+  if (ok && snapshot && isMobilePlatform(snapshot.platform)) {
+    const refreshed = snapshot.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+    const ext = (snapshot.externalAgents ?? []).find((e) => e.id === uuid);
+    if (usesNativeDirectStage(refreshed) || usesRelayDirectStage(refreshed, snapshot) || ext) {
+      await setModal({ kind: "cue-auth", providerId: pid, uuid });
+    }
+  }
+}
+
+async function hiveNeedsOpenGroup(groupId: string, msgId?: string): Promise<void> {
+  hiveClosePanel();
+  hiveNeedsOn = false;
+  if (modal.kind !== "none") {
+    await setModal({ kind: "none" });
+  }
+  if (msgId) pendingScrollMessageId = msgId;
+  clearUnreadForTarget(unreadKeyForGroup(groupId));
+  viewMode = "groups";
+  if (snapshot && isMobilePlatform(snapshot.platform)) {
+    mobileTab = "messages";
+    mobileGroupListOpen = false;
+  } else {
+    desktopTab = "chats";
+  }
+  forceChatScrollBottomKeys.add(`group:${groupId}`);
+  await callCommand("select_group_chat", { groupId });
+}
+
+function hiveRenderNeedsYou(): void {
+  hivePanelHead(t("需要你处理"));
+  const body = hivePanelBody();
+  const state = snapshot;
+  if (!state) {
+    body.innerHTML = "";
+    return;
+  }
+  const data = collectNeedsYou(state);
+
+  if (data.total === 0) {
+    body.innerHTML = `
+      <div class="ny-empty hive-bee-empty">
+        <div class="hive-comb hive-comb-ground" aria-hidden="true"></div>
+        ${hiveBrandBeeHtml("happy")}
+        <div class="v6-tt hive-display-title">${tHtml("蜂巢安全，一切就绪。")}</div>
+        <div class="v6-note">${tHtml("没有等你决定的事，所有账号都在工作中。")}</div>
+      </div>`;
+    return;
+  }
+
+  // GEN-23 (audit T3): section titles carry no count BADGE — the one
+  // badge for these items lives on the Messages bell, nowhere else.
+  // GEN-26 (audit T2 + redo #3): the count rides the title as plain
+  // sentence-case text ("Menunggu persetujuan · 1"), never as a pill
+  // and never in all caps.
+  const sec = (title: string, count: number, inner: string): string =>
+    count > 0
+      ? `<div class="ny-sec"><div class="ny-sec-title">${title} · ${count}</div>${inner}</div>`
+      : "";
+  const snippet = (text: string, max = 140): string => {
+    const flat = text.replace(/\s+/g, " ").trim();
+    return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  };
+
+  const approvalsHtml = data.approvals
+    .map(
+      (it) => `
+      <div class="direct-approval-card hive-approval-card ny-approval">
+        <div class="hive-approval-head">
+          <span class="hive-approval-badge" aria-hidden="true">!</span>
+          <div class="hive-approval-head-text">
+            <div class="direct-approval-title">${hiveEsc(it.accountLabel)}</div>
+            <div class="hive-approval-sub">${tHtml("操作会暂停，直到你点允许或拒绝")} · ${hiveEsc(formatShortTime(it.createdAtMs))}</div>
+          </div>
+        </div>
+        <div class="direct-approval-summary">${hiveEsc(it.summary)}</div>
+        <div class="direct-approval-actions">
+          ${it.options
+            .map(
+              (opt) =>
+                `<button class="btn mini-test-btn direct-approve-action-btn ${opt.destructive ? "danger-outline" : "primary"}" data-ny-approve data-ny-provider="${hiveEsc(it.providerId)}" data-ny-uuid="${hiveEsc(it.uuid)}" data-ny-msg="${hiveEsc(it.msgId)}" data-ny-decision="${hiveEsc(opt.decision)}" data-ny-allowed="${opt.destructive ? "0" : "1"}" type="button">${hiveEsc(hiveApprovalOptionLabel(opt))}</button>`
+            )
+            .join("")}
+        </div>
+        <button class="ny-open-link" data-ny-open data-ny-provider="${hiveEsc(it.providerId)}" data-ny-uuid="${hiveEsc(it.uuid)}" data-ny-msg="${hiveEsc(it.msgId)}" type="button">${tHtml("打开对话")}</button>
+      </div>`
+    )
+    .join("");
+
+  const failedHtml = data.failed
+    .map(
+      (it) => `
+      <div class="ny-card">
+        <div class="ny-card-top"><span class="ny-card-name">${hiveEsc(it.accountLabel)}</span><span class="ny-card-time">${hiveEsc(formatShortTime(it.createdAtMs))}</span></div>
+        ${it.promptSnippet ? `<div class="ny-card-text">${hiveEsc(snippet(it.promptSnippet))}</div>` : ""}
+        ${it.errorText ? `<div class="ny-card-err">${hiveEsc(snippet(it.errorText))}</div>` : ""}
+        <div class="ny-card-actions">
+          <button class="v6-btn pri" data-ny-retry data-ny-provider="${hiveEsc(it.providerId)}" data-ny-uuid="${hiveEsc(it.uuid)}" data-ny-msg="${hiveEsc(it.msgId)}" type="button">${tHtml("重试")}</button>
+          <button class="v6-btn" data-ny-open data-ny-provider="${hiveEsc(it.providerId)}" data-ny-uuid="${hiveEsc(it.uuid)}" data-ny-msg="${hiveEsc(it.msgId)}" type="button">${tHtml("打开对话")}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const groupFailedHtml = data.groupFailed
+    .map(
+      (it) => `
+      <div class="ny-card">
+        <div class="ny-card-top"><span class="ny-card-name">${hiveEsc(it.groupName)}${it.senderName ? ` · ${hiveEsc(it.senderName)}` : ""}</span><span class="ny-card-time">${hiveEsc(formatShortTime(it.createdAtMs))}</span></div>
+        ${it.errorText ? `<div class="ny-card-err">${hiveEsc(snippet(it.errorText))}</div>` : ""}
+        <div class="ny-card-actions">
+          <button class="v6-btn" data-ny-open-group data-ny-group="${hiveEsc(it.groupId)}" data-ny-msg="${hiveEsc(it.msgId)}" type="button">${tHtml("打开群聊")}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const signinsHtml = data.signins
+    .map(
+      (it) => `
+      <div class="ny-card">
+        <div class="ny-card-top"><span class="ny-card-name">${hiveEsc(localizeAccountAlias(it.acc.alias))}</span><span class="ny-card-time">${hiveEsc(it.providerName)}</span></div>
+        <div class="ny-card-err is-auth">${hiveEsc(it.issueText)}</div>
+        <div class="ny-card-actions">
+          <button class="v6-btn pri" data-ny-open data-ny-provider="${hiveEsc(it.acc.providerId)}" data-ny-uuid="${hiveEsc(it.acc.uuid)}" type="button">${tHtml("需重新登录")}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const webApprovalsHtml = data.webApprovals
+    .map(
+      (it) => `
+      <div class="ny-card">
+        <div class="ny-card-top"><span class="ny-card-name">${hiveEsc(it.accountLabel)}</span><span class="ny-card-time">${hiveEsc(formatShortTime(it.createdAtMs))}</span></div>
+        <div class="ny-card-text">${tHtml("网页会话正在等你确认")}</div>
+        <div class="ny-card-actions">
+          <button class="v6-btn pri" data-ny-open-web data-ny-provider="${hiveEsc(it.providerId)}" data-ny-uuid="${hiveEsc(it.uuid)}" data-ny-sig="${hiveEsc(it.sig)}" type="button">${tHtml("打开对话")}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  body.innerHTML =
+    sec(tHtml("待授权确认"), data.approvals.length, approvalsHtml) +
+    sec(tHtml("网页待确认"), data.webApprovals.length, webApprovalsHtml) +
+    sec(tHtml("发送失败"), data.failed.length + data.groupFailed.length, failedHtml + groupFailedHtml) +
+    sec(tHtml("需要重新登录"), data.signins.length, signinsHtml);
+
+  hiveQA<HTMLButtonElement>("[data-ny-approve]", body).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const providerId = btn.dataset.nyProvider ?? "";
+      const uuid = btn.dataset.nyUuid ?? "";
+      const msgId = btn.dataset.nyMsg ?? "";
+      const decision = btn.dataset.nyDecision ?? "";
+      if (!providerId || !uuid || !msgId || !decision) return;
+      btn.disabled = true;
+      void (async () => {
+        let resolved = false;
+        try {
+          snapshot = await invoke<ManagerSnapshot>("resolve_direct_approval", {
+            providerId,
+            uuid,
+            msgId,
+            decision,
+          });
+          resolved = true;
+        } catch {
+          /* stale item: the redraw below drops it either way */
+        }
+        // GEN-17: record the outcome so the in-chat card for this
+        // message settles into its decided state too.
+        if (resolved) {
+          hiveRecordApprovalOutcome(providerId, uuid, msgId, btn.dataset.nyAllowed !== "0");
+        }
+        render();
+        hiveNeedsDraw();
+      })();
+    });
+  });
+  hiveQA<HTMLButtonElement>("[data-ny-retry]", body).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const providerId = btn.dataset.nyProvider ?? "";
+      const uuid = btn.dataset.nyUuid ?? "";
+      const msgId = btn.dataset.nyMsg ?? "";
+      if (!providerId || !uuid || !msgId) return;
+      btn.disabled = true;
+      void (async () => {
+        try {
+          snapshot = await invoke<ManagerSnapshot>("retry_direct_message", {
+            providerId,
+            uuid,
+            msgId,
+          });
+        } catch {
+          /* stale item: the redraw below drops it either way */
+        }
+        render();
+        hiveNeedsDraw();
+      })();
+    });
+  });
+  hiveQA<HTMLButtonElement>("[data-ny-open]", body).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const providerId = btn.dataset.nyProvider ?? "";
+      const uuid = btn.dataset.nyUuid ?? "";
+      if (!providerId || !uuid) return;
+      void hiveNeedsOpenAccount(providerId, uuid, btn.dataset.nyMsg || undefined);
+    });
+  });
+  hiveQA<HTMLButtonElement>("[data-ny-open-web]", body).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const providerId = btn.dataset.nyProvider ?? "";
+      const uuid = btn.dataset.nyUuid ?? "";
+      if (!providerId || !uuid) return;
+      // Opening the account's web session IS the resolution path — the
+      // approval prompt waits on that page, so the room item is done.
+      // gen20: record the dismissal by fingerprint so the watcher
+      // cannot re-flag the same page state afterwards.
+      hiveWebWatchDismissedAdd(providerId, uuid, btn.dataset.nySig ?? "");
+      hiveWebApprovalsRemove(providerId, uuid);
+      void hiveNeedsOpenAccount(providerId, uuid);
+    });
+  });
+  hiveQA<HTMLButtonElement>("[data-ny-open-group]", body).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const groupId = btn.dataset.nyGroup ?? "";
+      if (!groupId) return;
+      void hiveNeedsOpenGroup(groupId, btn.dataset.nyMsg || undefined);
+    });
+  });
+}
+
+function hiveOpenExternal(url: string): void {
+  if (/^https?:\/\//i.test(url)) {
+    void invoke("open_external_url", { url }).catch(() => undefined);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/* ---------- Media Vault ---------- */
+
+function hiveCollectMedia(): Array<{ kind: string; url: string; name: string; src: string }> {
+  const out = new Map<string, { kind: string; url: string; name: string; src: string }>();
+  hiveWalkMessages((msg, src) => {
+    for (const m of msg.media ?? []) {
+      if (m && m.url && !out.has(m.url)) {
+        out.set(m.url, { kind: m.kind || "file", url: String(m.url), name: m.name || "", src });
+      }
+    }
+  });
+  return Array.from(out.values());
+}
+
+interface HiveWebDownload {
+  name: string;
+  mime: string;
+  alias: string;
+  at: number;
+}
+
+function hiveWebDownloadsLoad(): HiveWebDownload[] {
+  try {
+    const raw = localStorage.getItem("v8.webdownloads.v1");
+    const arr = raw ? (JSON.parse(raw) as HiveWebDownload[]) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+/* ---------- gen11: web-watch approvals store ----------
+   Items arrive via the "web-watch-approval" app event (native watcher
+   in the account WebView saw an approval prompt). They are collected in
+   the "Perlu kamu" room; opening the account from the room removes the
+   item. Items older than 24h expire silently. */
+interface HiveWebApprovalItem {
+  providerId: string;
+  uuid: string;
+  kind: string;
+  url: string;
+  // gen20: fingerprint of the prompt's container text (native watcher).
+  // Items stored before gen-20 have no sig — treated as "".
+  sig?: string;
+  atMs: number;
+}
+
+const HIVE_WEB_WATCH_KEY = "v11.webwatch.v1";
+const HIVE_WEB_WATCH_TTL_MS = 24 * 3600 * 1000;
+// gen20: prompts Adam already resolved from the room (he opened the
+// account from the item). A re-emission carrying the same fingerprint
+// is the SAME page state, not a new prompt, and is dropped on add.
+const HIVE_WEB_WATCH_DISMISSED_KEY = "v20.webwatch-dismissed.v1";
+
+interface HiveWebApprovalDismissal {
+  providerId: string;
+  uuid: string;
+  sig: string;
+  atMs: number;
+}
+
+function hiveWebWatchDismissedLoad(): HiveWebApprovalDismissal[] {
+  try {
+    const raw = localStorage.getItem(HIVE_WEB_WATCH_DISMISSED_KEY);
+    const arr = raw ? (JSON.parse(raw) as HiveWebApprovalDismissal[]) : [];
+    if (!Array.isArray(arr)) return [];
+    const cutoff = Date.now() - HIVE_WEB_WATCH_TTL_MS;
+    return arr.filter(
+      (it) => it && it.providerId && it.uuid && typeof it.atMs === "number" && it.atMs >= cutoff,
+    );
+  } catch {
+    return [];
+  }
+}
+
+function hiveWebWatchDismissedAdd(providerId: string, uuid: string, sig: string): void {
+  if (!sig) return;
+  try {
+    const list = hiveWebWatchDismissedLoad().filter(
+      (it) => !(it.providerId === providerId && it.uuid === uuid && it.sig === sig),
+    );
+    list.unshift({ providerId, uuid, sig, atMs: Date.now() });
+    localStorage.setItem(HIVE_WEB_WATCH_DISMISSED_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    /* storage full/blocked: dismissal just won't persist */
+  }
+}
+
+function hiveWebWatchIsDismissed(providerId: string, uuid: string, sig: string): boolean {
+  if (!sig) return false;
+  return hiveWebWatchDismissedLoad().some(
+    (it) => it.providerId === providerId && it.uuid === uuid && it.sig === sig,
+  );
+}
+
+function hiveWebApprovalsLoad(): HiveWebApprovalItem[] {
+  try {
+    const raw = localStorage.getItem(HIVE_WEB_WATCH_KEY);
+    const arr = raw ? (JSON.parse(raw) as HiveWebApprovalItem[]) : [];
+    if (!Array.isArray(arr)) return [];
+    const cutoff = Date.now() - HIVE_WEB_WATCH_TTL_MS;
+    return arr.filter(
+      (it) => it && it.providerId && it.uuid && typeof it.atMs === "number" && it.atMs >= cutoff,
+    );
+  } catch {
+    return [];
+  }
+}
+
+function hiveWebApprovalsSave(list: HiveWebApprovalItem[]): void {
+  try {
+    localStorage.setItem(HIVE_WEB_WATCH_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    /* storage full/blocked: room still works for the session */
+  }
+}
+
+/* ---------- gen22: web-approval items must be CONFIRMED live ----------
+   Gen-20 stopped new false flags, but items stored by the old
+   detector sat in the room forever ("kenapa notif ada trus ya") —
+   nothing ever re-checked them. Lifecycle now:
+   - the native watcher's events maintain a LIVE registry: the
+     "web-watch-approval" event upserts (provider, uuid, sig), the
+     "web-watch-approval-cleared" event removes the entry. The
+     registry is the watcher's current state as observed this run.
+   - a stored item may be DISPLAYED only while the registry confirms
+     its exact fingerprint. Validation runs on app start (bootstrap)
+     and on every room render (collectNeedsYou): unconfirmed items
+     are pruned from the store, not just hidden.
+   - the registry resets at each app start: a prompt that is
+     genuinely still up is re-detected by the watcher (fresh WebView,
+     fresh dedupe) and its event re-adds the item — self-healing.
+   - one-time migration: items written under the pre-gen-20 rules
+     carry no fingerprint (sig "") and are cleared wholesale. */
+const HIVE_WEB_WATCH_LIVE_KEY = "v22.webwatch-live.v1";
+const HIVE_WEB_WATCH_MIGRATED_KEY = "v22.webwatch-migrated.v1";
+
+interface HiveWebWatchLiveEntry {
+  providerId: string;
+  uuid: string;
+  sig: string;
+  atMs: number;
+}
+
+function hiveWebWatchLiveLoad(): HiveWebWatchLiveEntry[] {
+  try {
+    const raw = localStorage.getItem(HIVE_WEB_WATCH_LIVE_KEY);
+    const arr = raw ? (JSON.parse(raw) as HiveWebWatchLiveEntry[]) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((it) => it && it.providerId && it.uuid);
+  } catch {
+    return [];
+  }
+}
+
+function hiveWebWatchLiveSave(list: HiveWebWatchLiveEntry[]): void {
+  try {
+    localStorage.setItem(HIVE_WEB_WATCH_LIVE_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    /* ignore */
+  }
+}
+
+function hiveWebWatchLiveUpsert(providerId: string, uuid: string, sig: string): void {
+  const list = hiveWebWatchLiveLoad().filter(
+    (it) => !(it.providerId === providerId && it.uuid === uuid),
+  );
+  list.unshift({ providerId, uuid, sig, atMs: Date.now() });
+  hiveWebWatchLiveSave(list);
+}
+
+function hiveWebWatchLiveRemove(providerId: string, uuid: string): void {
+  hiveWebWatchLiveSave(
+    hiveWebWatchLiveLoad().filter((it) => !(it.providerId === providerId && it.uuid === uuid)),
+  );
+}
+
+// gen27: a live confirmation is only fresh for this long. The native
+// watcher re-confirms a genuinely pending prompt every 60s; if the
+// probes stop (page parked, watcher activity destroyed) or the
+// prompt goes away without a cleared event reaching us, the item
+// self-expires at the next room render / badge count instead of
+// lingering for the rest of the run (the 04:13 false flag did).
+const HIVE_WEB_WATCH_LIVE_TTL_MS = 150_000;
+
+function hiveWebWatchLiveConfirms(item: HiveWebApprovalItem): boolean {
+  return hiveWebWatchLiveLoad().some(
+    (it) =>
+      it.providerId === item.providerId &&
+      it.uuid === item.uuid &&
+      it.sig === (item.sig ?? "") &&
+      Date.now() - it.atMs <= HIVE_WEB_WATCH_LIVE_TTL_MS,
+  );
+}
+
+let hiveWebWatchBooted = false;
+
+function hiveWebWatchEnsureBoot(): void {
+  if (hiveWebWatchBooted) return;
+  hiveWebWatchBooted = true;
+  try {
+    // New run: no watcher state has been observed yet, so nothing is
+    // confirmed. Genuinely pending prompts re-confirm via fresh
+    // watcher events (see lifecycle note above).
+    localStorage.removeItem(HIVE_WEB_WATCH_LIVE_KEY);
+    if (!localStorage.getItem(HIVE_WEB_WATCH_MIGRATED_KEY)) {
+      // One-time migration: pre-gen-20 items have no fingerprint.
+      const kept = hiveWebApprovalsLoad().filter((it) => (it.sig ?? "") !== "");
+      hiveWebApprovalsSave(kept);
+      localStorage.setItem(HIVE_WEB_WATCH_MIGRATED_KEY, "1");
+    }
+  } catch {
+    /* storage blocked: pruning below still applies in-memory */
+  }
+  hiveWebApprovalsPruneUnconfirmed();
+}
+
+// Drop every stored item the watcher does not currently confirm.
+// Returns the surviving (displayable) items.
+function hiveWebApprovalsLiveList(): HiveWebApprovalItem[] {
+  hiveWebWatchEnsureBoot();
+  return hiveWebApprovalsPruneUnconfirmed();
+}
+
+function hiveWebApprovalsPruneUnconfirmed(): HiveWebApprovalItem[] {
+  const before = hiveWebApprovalsLoad();
+  const kept = before.filter((it) => hiveWebWatchLiveConfirms(it));
+  if (kept.length !== before.length) hiveWebApprovalsSave(kept);
+  return kept;
+}
+
+function hiveWebApprovalsAdd(item: HiveWebApprovalItem): void {
+  // gen20: never re-flag a prompt Adam already dismissed from the room
+  // while it is still the same page state (same fingerprint).
+  if (hiveWebWatchIsDismissed(item.providerId, item.uuid, item.sig ?? "")) return;
+  const list = hiveWebApprovalsLoad().filter(
+    (it) => !(it.providerId === item.providerId && it.uuid === item.uuid && it.kind === item.kind),
+  );
+  list.unshift(item);
+  hiveWebApprovalsSave(list);
+}
+
+function hiveWebApprovalsRemove(providerId: string, uuid: string): void {
+  hiveWebApprovalsSave(
+    hiveWebApprovalsLoad().filter((it) => !(it.providerId === providerId && it.uuid === uuid)),
+  );
+}
+
+function hiveRenderMedia(): void {
+  hivePanelHead("Media Vault · Hasil Generate");
+  const body = hivePanelBody();
+  const items = hiveCollectMedia();
+  const webDls = hiveWebDownloadsLoad();
+  const webDlHtml = webDls.length
+    ? `<div class="v6-note">Unduhan Web (${webDls.length}) — file tersimpan di folder Unduhan perangkat:</div>` +
+      webDls
+        .slice(0, 30)
+        .map(
+          (d) =>
+            `<div class="v6-row"><div class="g"><div class="v6-tt">${hiveEsc(d.name)}</div><div class="v6-sb">${hiveEsc(d.alias || "Web")} · ${new Date(d.at).toLocaleString()}</div></div></div>`,
+        )
+        .join("")
+    : "";
+  body.innerHTML =
+    webDlHtml +
+    `<div class="v6-note">${items.length} media dari semua chat & grup.</div>` +
+    (items.length
+      ? `<div class="v6-grid">${items
+          .map(
+            (m, i) => `<div class="v6-mc">${m.kind === "image" ? `<img src="${hiveEsc(m.url)}" loading="lazy">` : m.kind === "video" ? `<video src="${hiveEsc(m.url)}" controls preload="metadata"></video>` : '<div class="v6-file">FILE</div>'}<div class="v6-mn" title="${hiveEsc(m.name)}">${hiveEsc(m.name || m.kind)}</div><div class="v6-mn sub">${hiveEsc(m.src)}</div><div style="display:flex;gap:6px;padding:0 8px 8px"><button class="v6-chip" data-op="${i}" type="button">Buka</button><button class="v6-chip" data-cp="${i}" type="button">Salin tautan</button></div></div>`
+          )
+          .join("")}</div>`
+      : '<div class="v6-note">Belum ada media.</div>');
+  hiveQA("[data-op]", body).forEach((btn) =>
+    btn.addEventListener("click", () => hiveOpenExternal(items[Number(btn.dataset.op)].url))
+  );
+  hiveQA("[data-cp]", body).forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(items[Number(btn.dataset.cp)].url);
+        btn.textContent = "Tersalin ✓";
+      } catch {
+        btn.textContent = "Gagal salin";
+      }
+    })
+  );
+}
+
+/* ---------- Server sessions (gen8-C10) ----------
+   Pages that live on the hive-server (Altare sandbox): each account's
+   browser runs in a per-profile Chrome on the server screen (Xvnc +
+   noVNC), so leaving the app — or the phone dying — no longer reloads
+   anything. This panel stores the viewer links and opens them; the
+   server-side bridge itself is deployed separately (see
+   hive-src/server-bridge/README.md) and still needs Adam's one-time
+   login on the server screen per account. */
+
+interface HiveServerSession {
+  name: string;
+  url: string;
+}
+
+const HIVE_SERVER_BASE_KEY = "v8.server.baseUrl";
+const HIVE_SERVER_SESSIONS_KEY = "v8.server.sessions.v1";
+
+function hiveServerBaseLoad(): string {
+  try {
+    return localStorage.getItem(HIVE_SERVER_BASE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function hiveServerSessionsLoad(): HiveServerSession[] {
+  try {
+    const raw = localStorage.getItem(HIVE_SERVER_SESSIONS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw) as HiveServerSession[];
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch {
+    /* fall through to defaults */
+  }
+  return [
+    { name: "Muse · Profil 1", url: "" },
+    { name: "DeepSeek · Profil 2", url: "" },
+  ];
+}
+
+function hiveServerResolveUrl(base: string, url: string): string {
+  const u = url.trim();
+  if (!u) return "";
+  if (/^https?:\/\//i.test(u)) return u;
+  const b = base.trim().replace(/\/+$/, "");
+  return b ? `${b}/${u.replace(/^\/+/, "")}` : u;
+}
+
+function hiveRenderServer(): void {
+  hivePanelHead("Server · Sesi Jarak Jauh");
+  const body = hivePanelBody();
+  const base = hiveServerBaseLoad();
+  const sessions = hiveServerSessionsLoad();
+  body.innerHTML =
+    '<div class="v6-note">Halaman akun tinggal di server — keluar aplikasi atau HP mati tidak membuatnya memuat ulang. Login satu kali tetap dilakukan di layar server.</div>' +
+    `<div class="v6-row"><div class="g"><div class="v6-tt">Alamat server (bridge)</div><div class="v6-sb">URL halaman bridge hive-server</div></div></div>` +
+    `<div style="padding:0 12px 10px"><input id="v8-srv-base" class="v6-in" type="url" placeholder="https://…trycloudflare.com" value="${hiveEsc(base)}"></div>` +
+    sessions
+      .map(
+        (ss, i) =>
+          `<div class="v6-row"><div class="g"><div class="v6-tt">${hiveEsc(ss.name)}</div><div class="v6-sb">Sesi ${i + 1}</div></div><button class="v6-chip" data-srv-open="${i}" type="button">Buka</button></div>` +
+          `<div style="padding:0 12px 10px"><input class="v6-in" data-srv-url="${i}" type="url" placeholder="URL penampil sesi (atau path)" value="${hiveEsc(ss.url)}"></div>`,
+      )
+      .join("") +
+    `<div style="padding:2px 12px 12px;display:flex;gap:8px"><button class="v6-chip" id="v8-srv-save" type="button">Simpan</button><button class="v6-chip" id="v8-srv-add" type="button">+ Sesi</button></div>` +
+    '<div class="v6-note">Status: jembatan server disiapkan terpisah. Sesi yang URL-nya kosong belum terhubung — isi setelah bridge aktif di server.</div>';
+  const readSessions = (): HiveServerSession[] =>
+    sessions.map((ss, i) => {
+      const input = body.querySelector<HTMLInputElement>(`[data-srv-url="${i}"]`);
+      return { name: ss.name, url: input?.value ?? ss.url };
+    });
+  hiveQ("#v8-srv-save", body)?.addEventListener("click", () => {
+    try {
+      const baseInput = body.querySelector<HTMLInputElement>("#v8-srv-base");
+      localStorage.setItem(HIVE_SERVER_BASE_KEY, baseInput?.value.trim() ?? "");
+      localStorage.setItem(HIVE_SERVER_SESSIONS_KEY, JSON.stringify(readSessions()));
+    } catch {
+      /* ignore */
+    }
+    hiveToast(true, "Pengaturan server disimpan");
+  });
+  hiveQ("#v8-srv-add", body)?.addEventListener("click", () => {
+    const list = readSessions();
+    list.push({ name: `Sesi ${list.length + 1}`, url: "" });
+    try {
+      localStorage.setItem(HIVE_SERVER_SESSIONS_KEY, JSON.stringify(list));
+    } catch {
+      /* ignore */
+    }
+    hiveRenderServer();
+  });
+  hiveQA("[data-srv-open]", body).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const list = readSessions();
+      const baseInput = body.querySelector<HTMLInputElement>("#v8-srv-base");
+      const target = hiveServerResolveUrl(baseInput?.value ?? base, list[Number(btn.dataset.srvOpen)]?.url ?? "");
+      if (!target) {
+        hiveToast(false, "URL sesi masih kosong");
+        return;
+      }
+      hiveOpenExternal(target);
+    }),
+  );
+}
+
+/* ---------- Completion notifications (v11) + direct-reply poller (v12) ----------
+   Single switch, stored exactly like the mod: localStorage "v11.ntf"
+   ("0" = off, anything else = on). Sound: the app's own
+   /sounds/crystal.mp3. In-app only — background/system notifications
+   would need native code. */
+
+function hiveNotifyEnabled(): boolean {
+  try {
+    return localStorage.getItem("v11.ntf") !== "0";
+  } catch {
+    return true;
+  }
+}
+
+let hiveToastEl: HTMLElement | null = null;
+let hiveToastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function hiveToast(ok: boolean, msg: string): void {
+  if (!hiveToastEl) {
+    hiveToastEl = document.createElement("div");
+    hiveToastEl.id = "v10nt";
+    hiveToastEl.className = "v6-row";
+    hiveToastEl.style.cssText =
+      "position:fixed;left:50%;bottom:92px;transform:translateX(-50%);z-index:100001;opacity:0;pointer-events:none;transition:.25s";
+    document.body.appendChild(hiveToastEl);
+  }
+  hiveToastEl.textContent = (ok ? "✓ " : "✗ ") + msg;
+  hiveToastEl.style.borderColor = ok ? "#00a884" : "#f87171";
+  hiveToastEl.style.opacity = "1";
+  if (hiveToastTimer) clearTimeout(hiveToastTimer);
+  hiveToastTimer = setTimeout(() => {
+    if (hiveToastEl) hiveToastEl.style.opacity = "0";
+  }, 4600);
+  try {
+    const audio = new Audio("/sounds/crystal.mp3");
+    audio.volume = 0.8;
+    void audio.play().catch(() => undefined);
+  } catch {
+    /* audio unavailable */
+  }
+}
+
+
+function hiveNotifyDirect(ok: boolean, msg: string): void {
+  if (!hiveNotifyEnabled()) return;
+  hiveToast(ok, msg);
+}
+
+/* Polls rendered direct chats: an assistant message leaving
+   {queued,sending,streaming} for done/error fires the completion toast.
+   Stays silent while the native reply notification/sound is enabled
+   (native already notifies protocol chats). Web-mode chats expose no
+   message state to the frontend, so there is nothing to poll there. */
+const HIVE_IN_PROGRESS: Record<string, boolean> = { queued: true, sending: true, streaming: true };
+const hivePollerSeen = new Map<string, string>();
+
+function hivePollDirectReplies(): void {
+  const snap = snapshot;
+  if (!snap) return;
+  const st = snap.settings ?? {};
+  if (st.replyNotificationEnabled || st.replySoundEnabled) return;
+  for (const c of snap.cueDirectChats ?? []) {
+    for (const m of c.messages ?? []) {
+      if (!m.id || m.role === "user") continue;
+      const pid = c.providerId || "cue";
+      const key = `${pid}:${c.accountUuid}:${m.id}`;
+      const was = hivePollerSeen.get(key);
+      hivePollerSeen.set(key, m.status);
+      if (!was || !HIVE_IN_PROGRESS[was] || HIVE_IN_PROGRESS[m.status]) continue;
+      const acc = (snap.accounts ?? []).find((x) => x.providerId === pid && x.uuid === c.accountUuid);
+      const nm = acc ? acc.alias || acc.uuid : c.accountUuid;
+      if (m.status === "done") hiveNotifyDirect(true, "Balasan selesai · " + nm);
+      else if (m.status === "error") hiveNotifyDirect(false, "Balasan gagal · " + nm);
+    }
+  }
+}
+
+setInterval(hivePollDirectReplies, 1500);
+
+/* ---------- Account photos / Foto Akun (v16) ----------
+   Custom per-account avatars: user-picked image (FileReader -> canvas
+   <=128 -> data URI; the app CSP allows data:) or a color tile + letter.
+   Site logos cannot be fetched automatically (CSP blocks external
+   images). Storage key matches the mod: "v16.avatars.v1", keyed
+   "providerId:uuid". Painted onto Messages rows (.wx-chat-avatar),
+   Contacts rows (.wx-contact-avatar) and the active account's direct
+   chat surfaces. */
+
+interface HiveAvatarEntry {
+  img?: string;
+  c?: string;
+}
+
+const HIVE_AVATARS_KEY = "v16.avatars.v1";
+const HIVE_AVATAR_PALETTE = ["#2563eb", "#7c3aed", "#059669", "#d97706", "#dc2626", "#0891b2"];
+
+let hiveAvatars: Record<string, HiveAvatarEntry> = {};
+let hiveAvatarSelected: string | null = null;
+
+function hiveAvatarsLoad(): void {
+  try {
+    hiveAvatars = (JSON.parse(localStorage.getItem(HIVE_AVATARS_KEY) || "{}") as Record<string, HiveAvatarEntry>) ?? {};
+  } catch {
+    hiveAvatars = {};
+  }
+}
+
+function hiveAvatarsSave(): void {
+  try {
+    localStorage.setItem(HIVE_AVATARS_KEY, JSON.stringify(hiveAvatars));
+  } catch {
+    /* ignore */
+  }
+}
+
+hiveAvatarsLoad();
+
+const hiveAvatarKey = (a: { providerId: string; uuid: string }): string => `${a.providerId}:${a.uuid}`;
+const hiveAvatarStamp = (e?: HiveAvatarEntry): string => (e ? (e.img ? "i" + e.img.length : "c" + (e.c ?? "")) : "0");
+
+function hiveAccountOf(a: { providerId: string; uuid: string }) {
+  return (snapshot?.accounts ?? []).find((x) => x.providerId === a.providerId && x.uuid === a.uuid);
+}
+
+function hiveAvatarLetter(a: { providerId: string; uuid: string }): string {
+  const alias = (hiveAccountOf(a)?.alias || "?").trim();
+  return (alias.charAt(0) || "?").toUpperCase();
+}
+
+function hiveAvatarHideKids(box: HTMLElement, keep: Element | null): void {
+  Array.from(box.children).forEach((c) => {
+    const el = c as HTMLElement;
+    if (
+      c !== keep &&
+      (c.tagName === "IMG" || c.tagName === "svg" || c.tagName === "DIV" || (c.tagName === "SPAN" && !c.className))
+    ) {
+      el.style.display = "none";
+    }
+  });
+}
+
+function hiveAvatarUnpaint(box: HTMLElement): void {
+  hiveQA(":scope > .v16a", box).forEach((n) => n.remove());
+  Array.from(box.children).forEach((c) => {
+    const el = c as HTMLElement;
+    el.style.display = "";
+    if (c.tagName === "SPAN" && !c.className) el.style.color = "";
+  });
+  box.style.background = "";
+}
+
+function hiveAvatarPaintHexFace(
+  box: HTMLElement,
+  entry: HiveAvatarEntry | undefined,
+  a: { providerId: string; uuid: string }
+): void {
+  const face = box.querySelector<HTMLElement>(".hive-hex-face");
+  if (!face) return;
+  face.querySelectorAll(".v16a").forEach((n) => n.remove());
+  Array.from(face.children).forEach((c) => {
+    (c as HTMLElement).style.display = "";
+  });
+  if (!entry) return;
+  Array.from(face.children).forEach((c) => {
+    (c as HTMLElement).style.display = "none";
+  });
+  if (entry.img) {
+    const img = document.createElement("img");
+    img.className = "v16a";
+    img.alt = "";
+    img.style.cssText = "width:100%;height:100%;object-fit:cover;display:block";
+    img.src = entry.img;
+    face.appendChild(img);
+  } else if (entry.c) {
+    const s = document.createElement("span");
+    s.className = "v16a";
+    s.textContent = hiveAvatarLetter(a);
+    s.style.cssText = `width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:${entry.c};color:#fff;font-weight:700`;
+    face.appendChild(s);
+  }
+}
+
+function hiveAvatarPaintBox(box: HTMLElement, a: { providerId: string; uuid: string }): void {
+  const entry = hiveAvatars[hiveAvatarKey(a)];
+  const stamp = hiveAvatarKey(a) + "|" + hiveAvatarStamp(entry);
+  if (box.dataset.v16 === stamp) return;
+  if (box.querySelector(".hive-hex-face")) {
+    hiveAvatarPaintHexFace(box, entry, a);
+    box.dataset.v16 = stamp;
+    return;
+  }
+  hiveAvatarUnpaint(box);
+  box.dataset.v16 = stamp;
+  if (!entry) return;
+  if (entry.img) {
+    let img = box.querySelector<HTMLImageElement>("img.v16a");
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "v16a";
+      img.alt = "";
+      img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;display:block";
+      box.insertBefore(img, box.firstChild);
+    }
+    if (img.src !== entry.img) img.src = entry.img;
+    hiveAvatarHideKids(box, img);
+  } else if (entry.c) {
+    const letterSpan = hiveQA<HTMLSpanElement>(":scope > span", box).find((s) => !s.className);
+    if (letterSpan) {
+      hiveAvatarHideKids(box, letterSpan);
+      letterSpan.style.color = "#fff";
+      box.style.background = entry.c;
+    } else {
+      hiveAvatarHideKids(box, null);
+      const s = document.createElement("span");
+      s.className = "v16a";
+      s.textContent = hiveAvatarLetter(a);
+      s.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${entry.c};color:#fff;font-weight:700`;
+      box.appendChild(s);
+    }
+  }
+}
+
+function hiveAvatarPaintDirect(): void {
+  const active = snapshot?.activeAccount;
+  if (!active) return;
+  const entry = hiveAvatars[hiveAvatarKey(active)];
+  const stamp = hiveAvatarKey(active) + "|" + hiveAvatarStamp(entry);
+  hiveQA(".direct-fullscreen-overlay, .wx-stage").forEach((root) => {
+    if (!root.querySelector(".cue-direct-header, .wx-direct-header")) return;
+    hiveQA(".group-msg-avatar, .stage-logo-tile, .cue-direct-logo", root).forEach((box) =>
+      hiveAvatarPaintBox(box, active)
+    );
+    hiveQA<HTMLImageElement>("img.cue-stage-avatar-img", root).forEach((img) => {
+      if (img.dataset.v16 === stamp) return;
+      const sib = img.parentElement?.querySelector(":scope > span.v16a");
+      if (sib) sib.remove();
+      if (img.dataset.v16o) {
+        img.src = img.dataset.v16o;
+        delete img.dataset.v16o;
+      }
+      img.style.display = "";
+      img.dataset.v16 = stamp;
+      if (!entry) return;
+      img.dataset.v16o = img.src;
+      if (entry.img) {
+        img.src = entry.img;
+      } else if (entry.c) {
+        img.style.display = "none";
+        const s = document.createElement("span");
+        s.className = "v16a";
+        s.textContent = hiveAvatarLetter(active);
+        const w = img.offsetWidth || 40;
+        s.style.cssText = `width:${w}px;height:${w}px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:${entry.c};color:#fff;font-weight:700;flex:none`;
+        img.parentElement?.insertBefore(s, img);
+      }
+    });
+  });
+}
+
+function hiveAvatarsApplyAll(): void {
+  try {
+    hiveQA(".wx-chat-row[data-switch-uuid], .wx-contact-row[data-switch-uuid]").forEach((row) => {
+      const box = row.querySelector<HTMLElement>(".wx-chat-avatar, .wx-contact-avatar");
+      if (box && row.dataset.providerId && row.dataset.switchUuid) {
+        hiveAvatarPaintBox(box, { providerId: row.dataset.providerId, uuid: row.dataset.switchUuid });
+      }
+    });
+    hiveAvatarPaintDirect();
+  } catch {
+    /* painting must never break rendering */
+  }
+}
+
+function hiveAvatarPreview(
+  a: { alias?: string; uuid: string },
+  entry: HiveAvatarEntry | undefined,
+  big = false
+): string {
+  const size = big ? 56 : 40;
+  const letter = hiveEsc(((a.alias || "?").trim().charAt(0) || "?").toUpperCase());
+  if (entry?.img) {
+    return `<img src="${entry.img}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;flex:none">`;
+  }
+  return `<span style="width:${size}px;height:${size}px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:${entry?.c ?? "#232d45"};color:#fff;font-weight:700;font-size:${big ? 22 : 16}px">${letter}</span>`;
+}
+
+function hiveRenderAvatars(): void {
+  hivePanelHead("Foto Akun · Avatar Custom");
+  const body = hivePanelBody();
+  const accounts = snapshot?.accounts ?? [];
+  const providers = new Map((snapshot?.providers ?? []).map((p) => [p.id, p]));
+  if (!accounts.some((a) => hiveAvatarKey(a) === hiveAvatarSelected)) {
+    hiveAvatarSelected = accounts.length ? hiveAvatarKey(accounts[0]) : null;
+  }
+  const current = accounts.find((a) => hiveAvatarKey(a) === hiveAvatarSelected);
+  const currentEntry = hiveAvatarSelected ? hiveAvatars[hiveAvatarSelected] : undefined;
+  body.innerHTML =
+    '<div class="v6-note">Logo situs tidak bisa diambil otomatis (diblokir keamanan aplikasi). Pilih gambar dari galeri, atau pakai ubin warna.</div>' +
+    (accounts.length && current
+      ? accounts
+          .map((a) => {
+            const k = hiveAvatarKey(a);
+            const p = providers.get(a.providerId);
+            const host =
+              p?.isCustom && p.entryUrl
+                ? " · " + p.entryUrl.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]
+                : "";
+            return `<div class="v6-row" data-sel="${k}" style="cursor:pointer;${k === hiveAvatarSelected ? "border-color:#2aabee" : ""}">${hiveAvatarPreview(a, hiveAvatars[k])}<div class="g"><div class="v6-tt">${hiveEsc(a.alias || a.uuid)}</div><div class="v6-sb">${hiveEsc((p ? localizeProviderShortName(p) : "") || p?.name || a.providerId)}${hiveEsc(host)}</div></div>${hiveAvatars[k] ? '<span class="v6-chip">Custom</span>' : ""}</div>`;
+          })
+          .join("") +
+        `<div class="v6-tt" style="margin-top:4px">Foto untuk ${hiveEsc(current.alias || "")}</div><div class="v6-row">${hiveAvatarPreview(current, currentEntry, true)}<div class="g"><div class="v6-sb" style="white-space:normal">${currentEntry ? (currentEntry.img ? "Gambar custom" : "Ubin warna") : "Bawaan aplikasi (huruf)"}</div></div></div><div class="v6-flex"><button class="v6-btn pri" id="v16-pick" type="button">Pilih gambar</button>${currentEntry ? '<button class="v6-btn" id="v16-del" type="button">Hapus</button>' : ""}</div><div class="v6-flex" style="align-items:center">${HIVE_AVATAR_PALETTE.map((c) => `<button data-c="${c}" aria-label="Warna" type="button" style="width:34px;height:34px;border-radius:50%;cursor:pointer;background:${c};border:2px solid ${currentEntry?.c === c ? "#fff" : "transparent"}"></button>`).join("")}</div>`
+      : '<div class="v6-note">Belum ada akun.</div>');
+  hiveQA("[data-sel]", body).forEach((row) =>
+    row.addEventListener("click", () => {
+      hiveAvatarSelected = row.dataset.sel ?? null;
+      hiveRenderAvatars();
+    })
+  );
+  hiveQA("[data-c]", body).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      if (!hiveAvatarSelected) return;
+      hiveAvatars[hiveAvatarSelected] = { c: btn.dataset.c };
+      hiveAvatarsSave();
+      hiveRenderAvatars();
+      hiveAvatarsApplyAll();
+    })
+  );
+  hiveQ("#v16-del", body)?.addEventListener("click", () => {
+    if (hiveAvatarSelected) delete hiveAvatars[hiveAvatarSelected];
+    hiveAvatarsSave();
+    hiveRenderAvatars();
+    hiveAvatarsApplyAll();
+  });
+  const pick = hiveQ("#v16-pick", body);
+  if (pick) {
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/*";
+    fileInput.hidden = true;
+    body.appendChild(fileInput);
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = "";
+      if (!file || !hiveAvatarSelected) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 128;
+          canvas.height = 128;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          const side = Math.min(img.width, img.height);
+          const draw = () =>
+            ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
+          draw();
+          let data = canvas.toDataURL("image/png");
+          if (data.length > 60000) {
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(0, 0, 128, 128);
+            draw();
+            data = canvas.toDataURL("image/jpeg", 0.85);
+          }
+          if (hiveAvatarSelected) {
+            hiveAvatars[hiveAvatarSelected] = { img: data };
+            hiveAvatarsSave();
+          }
+          hiveRenderAvatars();
+          hiveAvatarsApplyAll();
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+    pick.addEventListener("click", () => fileInput.click());
+  }
+}
+
+/* ---------- Collapsible Advanced in Me (v17) ----------
+   The technical trio (API/CLI agents, proxy pools, encrypted sync) is
+   hidden until the user taps the injected "Advanced" row; the state is
+   persisted in localStorage "v17.adv" (default: closed). The hiding
+   itself is CSS in hive.css (.me-section:not(.v17-adv-open) ...). */
+
+const HIVE_ADV_KEY = "v17.adv";
+const HIVE_ADV_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2.1" fill="#8e8e93"/><circle cx="15" cy="12" r="2.1" fill="#8e8e93"/><circle cx="7" cy="18" r="2.1" fill="#8e8e93"/></svg>`;
+
+function hiveEnsureAdvancedToggle(): void {
+  try {
+    const section = hiveQ(".wx-mobile .me-section");
+    if (!section) return;
+    const anchor = hiveQA(".me-cell", section).find((c) => c.id === "manage-external-agents-btn");
+    if (!anchor) return;
+    let open = false;
+    try {
+      open = localStorage.getItem(HIVE_ADV_KEY) === "1";
+    } catch {
+      /* ignore */
+    }
+    section.classList.toggle("v17-adv-open", open);
+    if (hiveQ("#v17-adv-toggle", section)) return;
+    const toggle = document.createElement("button");
+    toggle.className = "me-cell";
+    toggle.id = "v17-adv-toggle";
+    toggle.type = "button";
+    toggle.innerHTML = `<span class="me-cell-icon">${HIVE_ADV_ICON}</span><span class="me-cell-main"><span class="me-cell-label">Advanced</span></span><span class="v17-chev">›</span>`;
+    toggle.addEventListener("click", () => {
+      const now = !section.classList.contains("v17-adv-open");
+      section.classList.toggle("v17-adv-open", now);
+      try {
+        localStorage.setItem(HIVE_ADV_KEY, now ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+    });
+    section.insertBefore(toggle, anchor);
+  } catch {
+    /* Me tab not rendered */
+  }
+}
+
+/* ---------- Composer attach button (v7, functional part) ----------
+   A paperclip takes the template button's spot in group + direct
+   composers (the template buttons are hidden by hive.css; prompt
+   templates stay reachable by typing "/" — the native slash menu).
+   Group chats have no native attachments parameter, so text/code files
+   (<=60 KB, max 3) are inlined into the message in the native
+   "[Attachment: name]" fenced format on send. Direct chats reuse the
+   native #direct-file-input pipeline 1:1. */
+
+const HIVE_CLIP_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
+
+interface HivePendingAttachment {
+  name: string;
+  text: string;
+}
+
+let hiveGroupAttachments: HivePendingAttachment[] = [];
+let hiveGroupAttachNote = "";
+
+function hiveDrawAttachChips(): void {
+  const row = hiveQ(".group-input-wrap .v7-att-row");
+  if (!row) return;
+  row.innerHTML =
+    hiveGroupAttachments
+      .map(
+        (f, i) => `<span class="v7-att-chip"><span>${hiveEsc(f.name)}</span><button type="button" data-rm="${i}" aria-label="Hapus lampiran">×</button></span>`
+      )
+      .join("") +
+    (hiveGroupAttachNote ? `<span class="v7-att-note">${hiveEsc(hiveGroupAttachNote)}</span>` : "");
+  hiveQA("[data-rm]", row).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      hiveGroupAttachments.splice(Number(btn.dataset.rm), 1);
+      hiveDrawAttachChips();
+    })
+  );
+}
+
+function hiveAttachNote(text: string): void {
+  hiveGroupAttachNote = text;
+  hiveDrawAttachChips();
+  setTimeout(() => {
+    if (hiveGroupAttachNote === text) {
+      hiveGroupAttachNote = "";
+      hiveDrawAttachChips();
+    }
+  }, 3600);
+}
+
+async function hiveReadGroupFiles(files: FileList | null): Promise<void> {
+  for (const file of Array.from(files ?? [])) {
+    if (hiveGroupAttachments.length >= 3) {
+      hiveAttachNote("Maksimal 3 lampiran");
+      break;
+    }
+    if (file.size > 60 * 1024) {
+      hiveAttachNote(`"${file.name}" melebihi 60KB`);
+      continue;
+    }
+    try {
+      const text = await file.text();
+      if (text.includes("\0")) {
+        hiveAttachNote(`"${file.name}" bukan file teks`);
+        continue;
+      }
+      hiveGroupAttachments.push({ name: file.name || "file.txt", text });
+    } catch {
+      hiveAttachNote("Gagal membaca " + file.name);
+    }
+  }
+  hiveDrawAttachChips();
+}
+
+function hiveFlushGroupAttachments(): void {
+  if (!hiveGroupAttachments.length) return;
+  const ta = hiveQ<HTMLTextAreaElement>("#group-chat-input");
+  if (!ta) return;
+  const blocks = hiveGroupAttachments
+    .map((f) => {
+      const ext = (f.name.includes(".") ? f.name.split(".").pop() : "text")?.toLowerCase() ?? "text";
+      return `[Attachment: ${f.name}]\n\`\`\`${ext}\n${f.text.trimEnd()}\n\`\`\``;
+    })
+    .join("\n\n");
+  ta.value = [ta.value.trim(), blocks].filter(Boolean).join("\n\n");
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  hiveGroupAttachments = [];
+  hiveGroupAttachNote = "";
+  const row = hiveQ(".group-input-wrap .v7-att-row");
+  if (row) row.innerHTML = "";
+}
+
+document.addEventListener(
+  "click",
+  (e) => {
+    if ((e.target as HTMLElement | null)?.closest?.("#group-send-btn")) hiveFlushGroupAttachments();
+  },
+  true
+);
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Enter" && !e.shiftKey && (e.target as HTMLElement | null)?.id === "group-chat-input") {
+      hiveFlushGroupAttachments();
+    }
+  },
+  true
+);
+
+function hiveMakeClipButton(title: string): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "v7-clip";
+  btn.title = title;
+  btn.innerHTML = HIVE_CLIP_ICON;
+  return btn;
+}
+
+function hiveEnsureGroupClip(): void {
+  const ta = hiveQ("#group-chat-input");
+  if (!ta) return;
+  const row = ta.closest(".group-input-row");
+  if (!row || hiveQ(".v7-clip", row)) return;
+  const wrap = ta.closest(".group-input-wrap");
+  if (wrap && !hiveQ(".v7-att-row", wrap)) {
+    const attRow = document.createElement("div");
+    attRow.className = "v7-att-row";
+    wrap.insertBefore(attRow, row);
+  }
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.hidden = true;
+  input.id = "v7-g-file";
+  input.addEventListener("change", () => {
+    void hiveReadGroupFiles(input.files);
+    input.value = "";
+  });
+  const btn = hiveMakeClipButton("Lampirkan file");
+  btn.addEventListener("click", () => input.click());
+  const tpl = hiveQ("#group-template-btn", row);
+  if (tpl) row.insertBefore(btn, tpl);
+  else row.insertBefore(btn, row.firstChild);
+  row.appendChild(input);
+  hiveDrawAttachChips();
+}
+
+function hiveEnsureDirectClip(): void {
+  const tpl = hiveQ("#direct-template-btn");
+  if (!tpl) return;
+  const row = tpl.closest(".group-input-row");
+  if (!row || hiveQ(".v7-clip", row)) return;
+  const btn = hiveMakeClipButton("Lampirkan file / foto");
+  btn.addEventListener("click", () => {
+    const nativeBtn = hiveQ<HTMLButtonElement>("#direct-attach-btn");
+    if (nativeBtn?.disabled) return;
+    hiveQ<HTMLInputElement>("#direct-file-input")?.click();
+  });
+  row.insertBefore(btn, tpl);
+}
+
+/* Hive gen-6: one-time beginner hints. Small dismissible cards painted
+   onto existing surfaces; each shows once and never again after the ×
+   is tapped (localStorage keys v6.hint.pool / v6.hint.modes). */
+const HIVE_HINT_POOL_KEY = "v6.hint.pool";
+const HIVE_HINT_MODES_KEY = "v6.hint.modes";
+
+function hiveHintDismissed(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return true;
+  }
+}
+
+function hiveMakeHint(key: string, text: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "hive-hint";
+  el.dataset.hintKey = key;
+  const span = document.createElement("span");
+  span.className = "hive-hint-text";
+  span.textContent = text;
+  const btn = document.createElement("button");
+  btn.className = "hive-hint-x";
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Tutup");
+  btn.textContent = "✕";
+  btn.addEventListener("click", () => {
+    try {
+      localStorage.setItem(key, "1");
+    } catch {
+      /* storage unavailable */
+    }
+    el.remove();
+  });
+  el.appendChild(span);
+  el.appendChild(btn);
+  return el;
+}
+
+function hiveHintsApply(): void {
+  // GEN-24: the pool card became the Obrolan strip — the one-time
+  // hint explaining the pool average follows it there.
+  const pool = hiveQ(".hive-strip");
+  if (pool && !hiveHintDismissed(HIVE_HINT_POOL_KEY) && !hiveQ(".hive-hint", pool)) {
+    pool.appendChild(
+      hiveMakeHint(HIVE_HINT_POOL_KEY, t("这是所有账号平均剩下的额度，一眼看清整体还够不够用。"))
+    );
+  }
+  const contactsList = hiveQ(".qq-group-list");
+  if (
+    contactsList &&
+    contactsList.closest(".mobile-im-scroll") &&
+    document.querySelector(".qq-section") &&
+    !hiveHintDismissed(HIVE_HINT_MODES_KEY) &&
+    !hiveQ(".hive-hint", contactsList)
+  ) {
+    contactsList.insertBefore(
+      hiveMakeHint(HIVE_HINT_MODES_KEY, t("两种聊天模式：⚡ Direct 更快、更轻量；Web 像浏览器一样打开官网页面。")),
+      contactsList.firstChild
+    );
+  }
+}
+
+/* Hive gen-6: the guiding group empty-state button forwards to the
+   section header's own create-group button (existing flow). */
+let hiveGen6DelegationBound = false;
+function hiveGen6BindDelegation(): void {
+  if (hiveGen6DelegationBound) return;
+  hiveGen6DelegationBound = true;
+  document.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest("[data-hive-create-group]")) {
+      hiveQ<HTMLButtonElement>("#create-group-btn")?.click();
+    }
+  });
+}
+
+/* One shared observer keeps the DOM-injected pieces (account photos,
+   Advanced toggle, clip buttons) in place across app re-renders. */
+let hiveDomTickPending = false;
+
+function hiveDomTick(): void {
+  hiveAvatarsApplyAll();
+  hiveEnsureAdvancedToggle();
+  try {
+    hiveHintsApply();
+  } catch {
+    /* hints are best-effort */
+  }
+  try {
+    hiveEnsureGroupClip();
+  } catch {
+    /* composer not rendered */
+  }
+  try {
+    hiveEnsureDirectClip();
+  } catch {
+    /* composer not rendered */
+  }
+}
+
+new MutationObserver(() => {
+  if (!hiveDomTickPending) {
+    hiveDomTickPending = true;
+    setTimeout(() => {
+      hiveDomTickPending = false;
+      hiveDomTick();
+    }, 200);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
+hiveGen6BindDelegation();
+hiveDomTick();
+
+void bootstrap();

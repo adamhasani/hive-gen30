@@ -1,0 +1,367 @@
+/* GEN-29 (A8): pure-desktop rules split out of styles.css.
+   Every selector here is scoped to .desktop-shell / .wx-desktop,
+   which the mobile shell never renders. Imported statically by
+   main.ts right after styles.css (organisation split; the Vite
+   bundle merges CSS, so this is not a mobile byte saving — see
+   GEN-29 report for the census that proved the >=25% cut
+   unreachable by this route). */
+
+
+
+.desktop-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background: var(--list-bg);
+  overflow: hidden;
+}
+
+
+.desktop-shell.wx-desktop {
+  --wx-rail-bg: #efece5;
+  --wx-rail-icon: #6e6a61;
+  --wx-rail-hover: rgba(27, 26, 23, 0.055);
+  --wx-rail-hover-text: #1b1a17;
+  --wx-rail-active: #d98e0b;
+  --wx-rail-divider: #e4dfd2;
+  --wx-list-bg: #f6f4ef;
+  --wx-list-hover: #efece5;
+  --wx-list-active: #f7e3ba;
+  --wx-stage-bg: #efece5;
+  --wx-header-bg: #f6f4ef;
+  --wx-drawer-bg: #f6f4ef;
+  --wx-composer-bg: #f6f4ef;
+  --wx-card-bg: #ffffff;
+  --wx-input-bg: #efece5;
+  --wx-border: #e4dfd2;
+  --wx-bubble-user: #fdf3dd;
+  --wx-bubble-user-text: #1b1a17;
+  --wx-bubble-ai: #ffffff;
+  --wx-accent: #d98e0b;
+  --wx-accent-hover: #bd7a06;
+  --wx-text: #1b1a17;
+  --wx-text-sub: #6e6a61;
+  --wx-text-muted: #a09a8c;
+
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+  color: var(--wx-text);
+}
+
+
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  /* GEN-10.3: same ladder lift as the global dark tokens. */
+  --wx-rail-bg: #17181d;
+  --wx-rail-icon: #aba9a1;
+  --wx-rail-hover: rgba(255, 255, 255, 0.09);
+  --wx-rail-hover-text: #f4f3ef;
+  --wx-rail-active: #f5a623;
+  --wx-rail-divider: rgba(255, 255, 255, 0.11);
+  --wx-list-bg: #121317;
+  --wx-list-hover: #22242b;
+  --wx-list-active: #262832;
+  --wx-stage-bg: #0e0f12;
+  --wx-header-bg: #1a1b21;
+  --wx-drawer-bg: #1a1b21;
+  --wx-composer-bg: #1a1b21;
+  --wx-card-bg: #1e2026;
+  --wx-input-bg: #23252e;
+  --wx-border: rgba(255, 255, 255, 0.11);
+  --wx-bubble-user: #4a3a17;
+  --wx-bubble-user-text: #f4f3ef;
+  --wx-bubble-ai: #1e2026;
+  --wx-accent: #f5a623;
+  --wx-accent-hover: #f7b84b;
+  --wx-text: #f4f3ef;
+  --wx-text-sub: #aba9a1;
+  --wx-text-muted: #8b887f;
+}
+
+
+.desktop-shell.wx-desktop.is-windows .wx-rail-drag-spacer {
+  height: 6px;
+}
+
+
+.wx-desktop .group-chat-stage,
+.wx-desktop .right-placeholder,
+.wx-desktop .right-placeholder.native-direct-stage,
+.wx-desktop .cue-direct-stage {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: var(--wx-stage-bg);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+
+.wx-desktop .group-messages {
+  background: var(--wx-stage-bg);
+}
+
+
+.wx-desktop .cue-stage-card {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--wx-stage-bg);
+}
+
+
+.wx-desktop .group-chat-header,
+.wx-desktop .cue-direct-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 52px;
+  min-height: 52px;
+  padding: 0 52px 0 var(--wx-stage-header-pl, 16px);
+  background: var(--wx-header-bg);
+  border-bottom: 1px solid var(--wx-border);
+}
+
+
+.wx-desktop.is-windows .group-chat-header,
+.wx-desktop.is-windows .cue-direct-header {
+  padding-right: 152px;
+}
+
+
+.wx-desktop.is-windows .wx-drawer-corner-btn {
+  right: 112px;
+}
+
+
+.wx-desktop .group-header-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+
+.wx-desktop .group-header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+
+.wx-desktop .group-header-title-row .group-chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.wx-desktop .group-header-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+
+.wx-desktop .group-header-actions .btn,
+.wx-desktop .cue-direct-actions .btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+
+.wx-desktop .cue-direct-identity,
+.wx-desktop .wx-direct-ident {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+
+.wx-desktop .cue-direct-identity .cue-direct-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.wx-desktop .cue-direct-identity .wx-stage-mode-pill,
+.wx-desktop .cue-direct-identity .wx-mode-seg {
+  flex-shrink: 0;
+}
+
+
+.wx-desktop .cue-direct-identity .wx-stage-quota-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.wx-desktop .cue-direct-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+
+.wx-desktop .group-composer,
+.wx-desktop .cue-direct-composer {
+  background: var(--wx-composer-bg);
+  border-top: 1px solid var(--wx-border);
+  border-radius: 0;
+}
+
+
+.wx-desktop .group-bubble {
+  border-radius: 8px;
+  padding: 9px 13px;
+  font-size: 13.5px;
+}
+
+
+.wx-desktop .group-bubble.user {
+  background: var(--wx-bubble-user);
+  color: var(--wx-bubble-user-text);
+  border: none;
+  border-top-right-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+
+.wx-desktop .group-bubble.user .msg-mention {
+  background: rgba(0, 0, 0, 0.09);
+  color: var(--wx-bubble-user-text);
+}
+
+
+.wx-desktop .group-bubble.user .group-msg-targets {
+  color: rgba(17, 17, 17, 0.65);
+}
+
+
+:root[data-theme="dark"] .wx-desktop .group-bubble.user .group-msg-targets {
+  color: rgba(243, 244, 246, 0.78);
+}
+
+
+.wx-desktop .group-bubble.assistant {
+  background: var(--wx-bubble-ai);
+  color: var(--wx-text);
+  border-color: var(--wx-border);
+  border-top-left-radius: 3px;
+}
+
+
+.wx-desktop .chat-user-avatar {
+  background: var(--primary);
+  border-radius: 6px;
+}
+
+
+.wx-desktop .group-send-btn {
+  background: var(--wx-accent);
+  border-color: var(--wx-accent);
+  color: #ffffff;
+}
+
+
+.wx-desktop .group-send-btn:hover:not(:disabled) {
+  background: var(--wx-accent-hover);
+}
+
+
+.wx-desktop .group-workflow-btn.active,
+.wx-desktop .group-target-chip.active {
+  background: rgba(7, 193, 96, 0.14);
+  border-color: rgba(7, 193, 96, 0.45);
+  color: var(--primary);
+}
+
+
+.wx-desktop > .inline-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.42);
+}
+
+
+.wx-desktop > .inline-modal .modal-card {
+  width: min(500px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  margin: 0;
+}
+
+
+.wx-desktop > .inline-modal .sync-modal-card,
+.wx-desktop > .inline-modal .group-modal-card,
+.wx-desktop > .inline-modal .group-knowledge-modal-card,
+.wx-desktop > .inline-modal .proxy-pool-modal,
+.wx-desktop > .inline-modal .ext-agents-card,
+.wx-desktop > .inline-modal .settings-modal-card {
+  width: min(620px, calc(100vw - 48px));
+}
+
+
+.wx-desktop > .inline-modal .dashboard-modal-card {
+  width: min(860px, calc(100vw - 48px));
+}
+
+
+.wx-desktop > .download-toast {
+  position: fixed;
+  left: 74px;
+  right: auto;
+  bottom: 14px;
+  width: 256px;
+  max-width: 256px;
+  z-index: 85;
+}
+
+
+.desktop-shell.wx-layout-animating .wx-rail,
+.desktop-shell.wx-layout-animating .wx-middle-col,
+.desktop-shell.wx-layout-animating .wx-search-bar,
+.desktop-shell.wx-layout-animating .wx-stage-header,
+.desktop-shell.wx-layout-animating .wx-stage-drag-bar,
+.desktop-shell.wx-layout-animating .group-chat-header,
+.desktop-shell.wx-layout-animating .cue-direct-header {
+  transition: width 0.15s ease, flex-basis 0.15s ease, padding 0.15s ease;
+}

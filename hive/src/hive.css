@@ -1,0 +1,6668 @@
+/* =====================================================================
+   HIVE FEATURE STYLES — functional styling for the ported Hive panels
+   (Spaces / Media Vault / Task Board / Account Photos), the composer
+   attach button, and the collapsible Advanced row in Me.
+   This file is the swappable visual layer for the Hive features: a
+   future design pass replaces this file without touching logic.
+   ===================================================================== */
+
+/* ---------- Panel shell (#v6ov) ---------- */
+#v6ov {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: none;
+}
+#v6ov.on {
+  display: block;
+}
+#v6ov .bk {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+}
+#v6ov .pn {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 88vh;
+  background: #141419;
+  color: #f4f3ef;
+  border-radius: var(--hdl-r-xl) var(--hdl-r-xl) 0 0;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+}
+#v6ov .hd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+#v6ov .ti {
+  font-size: 17px;
+  font-weight: 700;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#v6ov .x {
+  width: 36px;
+  height: 36px;
+  color: #f4f3ef;
+  font-size: 15px;
+  cursor: pointer;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-md);
+}
+#v6ov .tb {
+  display: flex;
+  gap: 6px;
+  padding: 10px 16px 0;
+  flex-wrap: wrap;
+}
+#v6ov .tb button {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  color: #9b9992;
+  border-radius: var(--hdl-r-pill);
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#v6ov .tb button.on {
+  background: #f5a623;
+  border-color: #f5a623;
+  color: #0b0b0d;
+}
+#v6ov .bd {
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ---------- Panel components (.v6-*) ---------- */
+.v6-tt,
+.v6-sb,
+.v6-mn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v6-flex {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v6-note {
+  color: #9b9992;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.v6-tt {
+  font-weight: 600;
+  font-size: 15px;
+}
+.v6-sb {
+  color: #9b9992;
+  font-size: 12px;
+}
+.v6-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-md);
+}
+.v6-row .g {
+  flex: 1;
+  min-width: 0;
+}
+label.v6-row {
+  cursor: pointer;
+}
+.v6-btn {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-md);
+  color: #f4f3ef;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.v6-btn.pri {
+  background: #f5a623;
+  border: none;
+  color: #0b0b0d;
+}
+.v6-btn:disabled {
+  opacity: 0.55;
+}
+#v6ov .v6-chip {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #22222a;
+  color: #f4f3ef;
+  cursor: pointer;
+  flex: none;
+  border-radius: var(--hdl-r-md);
+  height: 32px;
+  line-height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+#v6ov .v6-chip.dg {
+  color: #f87171;
+}
+#v6ov .v6-chip.on {
+  background: #f5a623;
+  border-color: #f5a623;
+  color: #0b0b0d;
+}
+.v6-in,
+.v6-ta {
+  width: 100%;
+  color: #f4f3ef;
+  padding: 10px 12px;
+  font-size: 15px;
+  box-sizing: border-box;
+  font-family: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-md);
+}
+.v6-ta {
+  min-height: 110px;
+  resize: vertical;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.v6-acc {
+  width: 18px;
+  height: 18px;
+  accent-color: #f5a623;
+  flex: none;
+}
+#v6ov .v6-bwrap {
+  display: flex;
+  flex-direction: column;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--hdl-r-md);
+  overflow: hidden;
+}
+#v6ov .v6-bwrap .v6-row {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+#v6ov .v6-bwrap .v6-row + .v6-row {
+  border-top: 1px solid #222d34;
+}
+.v6-fr {
+  width: 100%;
+  height: 52vh;
+  background: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--hdl-r-md);
+}
+.v6-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
+}
+.v6-mc {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-md);
+}
+.v6-mc img,
+.v6-mc video {
+  width: 100%;
+  height: 84px;
+  object-fit: cover;
+  display: block;
+  background: #08080a;
+}
+.v6-file {
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9b9992;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  background: #08080a;
+}
+.v6-mn {
+  padding: 6px 8px 0;
+  font-size: 11px;
+}
+.v6-mn.sub {
+  color: #9b9992;
+  padding-bottom: 6px;
+}
+
+/* ---------- Composer attach (v7) ---------- */
+#group-template-btn,
+#direct-template-btn,
+#direct-attach-btn {
+  display: none !important;
+}
+.v7-clip {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--hdl-r-md);
+  background: transparent;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.v7-clip svg {
+  width: 18px;
+  height: 18px;
+}
+.v7-att-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.v7-att-row:empty {
+  display: none;
+}
+.v7-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--hdl-r-md);
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  font-size: 12px;
+}
+.v7-att-chip button {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: var(--hdl-r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+}
+.v7-att-note {
+  font-size: 12px;
+  color: #f59e0b;
+}
+
+/* ---------- Collapsible Advanced in Me (v17) ---------- */
+.wx-mobile .me-section:not(.v17-adv-open) :is(#manage-external-agents-btn, #proxy-pool-btn, #sync-btn) {
+  display: none;
+}
+#v17-adv-toggle {
+  order: 2;
+}
+#v17-adv-toggle .me-cell-icon {
+  background: rgba(142, 142, 147, 0.15);
+  color: #8e8e93;
+}
+#v17-adv-toggle .v17-chev {
+  margin-left: auto;
+  color: #8e8e93;
+  font-size: 20px;
+  line-height: 1;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.wx-mobile .me-section.v17-adv-open #v17-adv-toggle .v17-chev {
+  transform: rotate(90deg);
+}
+
+/* =====================================================================
+   HIVE GEN-3 DESIGN LAYER — AI Studio design ported to the source build.
+   Language: obsidian canvas, warm amber accent, hexagon avatars with a
+   live quota ring, segmented quota meters, editorial chat blocks.
+   Dark values are the reference (r2); light theme is the same language
+   on warm paper. Tokens: --hive-* in styles.css :root blocks.
+   ===================================================================== */
+
+@font-face {
+  font-family: "Outfit";
+  src: url("/fonts/Outfit-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Outfit";
+  src: url("/fonts/Outfit-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Outfit";
+  src: url("/fonts/Outfit-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---------- Shared atoms ---------- */
+.st-healthy {
+  color: var(--hive-amber-strong, #d98e0b);
+}
+:root[data-theme="dark"] .st-healthy {
+  color: var(--hive-amber);
+}
+.st-low {
+  color: var(--hive-copper);
+}
+.st-used_up {
+  color: var(--hive-crimson);
+}
+
+.btn.primary {
+  background: var(--hive-amber);
+  border-color: transparent;
+  color: #0b0b0d;
+  font-weight: 600;
+}
+.btn.primary:hover {
+  background: var(--hive-amber-soft);
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--hive-amber);
+}
+::selection {
+  background: rgba(245, 166, 35, 0.35);
+}
+
+/* Segmented quota meter (QuotaBar translation) */
+.hive-segbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.hive-seg {
+  position: relative;
+  flex: 1;
+  height: 5px;
+  border-radius: var(--hdl-r-sm);
+  overflow: hidden;
+  background: rgba(128, 124, 115, 0.22);
+}
+.hive-seg > i {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--hdl-r-sm);
+  transform-origin: left;
+  background: var(--hive-amber);
+}
+.hive-segbar.st-low .hive-seg > i {
+  background: var(--hive-copper);
+}
+.hive-segbar.st-used_up .hive-seg > i {
+  background: var(--hive-crimson);
+}
+
+/* Hexagon avatar with quota ring (HexAvatar translation) */
+.hive-hex {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.hive-hex.sz-sm {
+  width: 36px;
+  height: 36px;
+}
+.hive-hex.sz-md {
+  width: 46px;
+  height: 46px;
+}
+.hive-hex.sz-lg {
+  width: 52px;
+  height: 52px;
+}
+.hive-hex-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hive-hex-cell {
+  /* GEN-10.3: lifted with the dark ladder so hexes read as tiles
+     sitting on the (now lighter) surfaces instead of sinking. */
+  fill: #26282f;
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1;
+}
+:root:not([data-theme="dark"]) .hive-hex-cell {
+  fill: #f1eee6;
+  stroke: rgba(27, 26, 23, 0.08);
+}
+.hive-hex-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.09);
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+}
+:root:not([data-theme="dark"]) .hive-hex-track {
+  stroke: rgba(27, 26, 23, 0.12);
+}
+.hive-hex-dash {
+  fill: none;
+  stroke: #e05252;
+  stroke-opacity: 0.45;
+  stroke-width: 1.75;
+  stroke-dasharray: 3 4;
+  stroke-linejoin: round;
+}
+.hive-hex-face {
+  position: absolute;
+  left: 16.25%;
+  top: 10.8%;
+  width: 67.5%;
+  height: 78.3%;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.hive-hex-face > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hive-hex-glyph {
+  width: 88%;
+  height: 88%;
+}
+.hive-hex-initial {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--hive-muted);
+}
+.hive-hex.sz-sm .hive-hex-initial {
+  font-size: 12px;
+}
+.hive-hex.sz-lg .hive-hex-initial {
+  font-size: 17px;
+}
+
+/* Honeycomb lattice (profile / pool cards) */
+.hive-lattice-bg {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23F5A623' stroke-opacity='0.30' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 44px 76px;
+}
+:root:not([data-theme="dark"]) .hive-lattice-bg {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23D98E0B' stroke-opacity='0.32' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* ---------- Mobile shell & headers ---------- */
+.wx-mobile .mobile-im-header {
+  height: 54px;
+  background: var(--hive-canvas);
+  border-bottom: 1px solid var(--hive-line);
+}
+.wx-mobile .wx-mob-header .mobile-im-title,
+.wx-mobile .mobile-im-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--hive-ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hive-brand-mark {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.wx-mobile .mobile-plus-btn {
+  color: var(--hive-amber-strong, #d98e0b);
+  border-radius: var(--hdl-r-md);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-plus-btn {
+  color: var(--hive-amber);
+}
+.wx-mobile .wx-mob-search-bar {
+  margin: 10px 16px 4px;
+  height: 40px;
+  border-radius: var(--hdl-r-md);
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  padding: 0 12px;
+}
+.wx-mobile .mobile-search-input {
+  font-size: 13px;
+  color: var(--hive-ink);
+}
+.wx-mobile .mobile-search-input::placeholder {
+  color: var(--hive-subtle);
+}
+
+/* Filter pills -> segmented chips */
+.wx-chat-filter-bar.is-mobile {
+  background: transparent;
+  padding: 10px 16px 4px;
+  gap: 6px;
+}
+.wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--hdl-r-sm);
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: var(--hive-elevated);
+  color: var(--hive-ink);
+  border-color: var(--hive-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  font-weight: 600;
+}
+
+/* ---------- Messages: pool card + conversation cards ---------- */
+.hive-pool-card {
+  position: relative;
+  overflow: hidden;
+  margin: 12px 16px 2px;
+  padding: 14px;
+  border-radius: var(--hdl-r-lg);
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+}
+.hive-pool-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23F5A623' stroke-opacity='0.30' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 44px 76px;
+  -webkit-mask-image: linear-gradient(225deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 78%, rgba(0, 0, 0, 0.32) 100%);
+  mask-image: linear-gradient(225deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 78%, rgba(0, 0, 0, 0.32) 100%);
+  pointer-events: none;
+}
+:root:not([data-theme="dark"]) .hive-pool-card::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23D98E0B' stroke-opacity='0.32' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+.hive-pool-top {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.hive-pool-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.hive-pool-pct {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--hive-ink);
+}
+.hive-pool-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hive-muted);
+}
+.hive-pool-counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+}
+.hive-pool-healthy {
+  color: var(--hive-amber-strong, #d98e0b);
+  font-weight: 500;
+}
+:root[data-theme="dark"] .hive-pool-healthy {
+  color: var(--hive-amber);
+}
+.hive-pool-used {
+  color: var(--hive-crimson);
+}
+.hive-dot-sep {
+  color: var(--hive-subtle);
+}
+.hive-pool-card .hive-segbar {
+  position: relative;
+}
+.hive-pool-card .hive-seg {
+  height: 4px;
+}
+
+.wx-mobile .mobile-im-scroll {
+  background: var(--hive-canvas);
+}
+.wx-mobile .wx-mob-chat-list {
+  background: transparent;
+  border: none;
+  padding: 10px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wx-mobile .wx-mob-chat-row {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  padding: 14px;
+  margin: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+.wx-mobile .wx-mob-chat-row + .wx-mob-chat-row::after {
+  display: none;
+}
+.wx-mobile .wx-mob-chat-row:active {
+  background: var(--hive-elevated);
+}
+.wx-mobile .wx-mob-chat-row.active {
+  background: var(--hive-elevated);
+  border-color: rgba(245, 166, 35, 0.4);
+}
+.wx-mobile .wx-mob-chat-row.is-limited {
+  border-color: rgba(224, 82, 82, 0.25);
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-avatar.hive-hex-slot {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  background: transparent;
+  border-radius: 0;
+  overflow: visible;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-avatar.hive-hex-slot .wx-unread-badge {
+  display: none;
+}
+.wx-mobile .wx-chat-avatar .wx-gg-cell {
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--hive-ink);
+}
+.hive-unread-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hive-amber-strong, #d98e0b);
+  flex: none;
+}
+:root[data-theme="dark"] .hive-unread-count {
+  color: var(--hive-amber);
+}
+.wx-mobile .wx-brand-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  padding: 1px 6px;
+  border-radius: var(--hdl-r-sm);
+  background: rgba(128, 124, 115, 0.14);
+  color: var(--hive-muted);
+}
+.wx-mobile .wx-brand-tag.proto {
+  background: rgba(245, 166, 35, 0.12);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+:root[data-theme="dark"] .wx-mobile .wx-brand-tag.proto {
+  color: var(--hive-amber);
+}
+.wx-mobile .wx-brand-tag.web {
+  background: rgba(128, 124, 115, 0.14);
+  color: var(--hive-muted);
+}
+.hive-row-pct {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-left: auto;
+  flex: none;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+  flex: none;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-preview {
+  font-size: 13px;
+  color: var(--hive-muted);
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-preview.limited {
+  color: var(--hive-crimson);
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-preview.warn {
+  color: var(--hive-copper);
+}
+.wx-mobile .wx-quota-strip {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hive-line);
+  gap: 10px;
+}
+.wx-mobile .wx-quota-strip .hive-seg {
+  height: 4px;
+}
+.wx-mobile .wx-quota-text {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hive-muted);
+  white-space: nowrap;
+}
+.wx-mobile .wx-quota-strip.low .wx-quota-text {
+  color: var(--hive-copper);
+}
+.wx-mobile .wx-quota-strip.limited .wx-quota-text {
+  color: var(--hive-crimson);
+}
+.wx-mobile .wx-quota-reset {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+  white-space: nowrap;
+}
+.wx-mobile .wx-quota-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--hdl-r-sm);
+  background: rgba(128, 124, 115, 0.14);
+  color: var(--hive-muted);
+}
+.wx-mobile .wx-quota-badge.low {
+  background: rgba(232, 111, 58, 0.14);
+  color: var(--hive-copper);
+}
+.wx-mobile .wx-quota-badge.limited {
+  background: rgba(224, 82, 82, 0.14);
+  color: var(--hive-crimson);
+}
+.wx-mobile .wx-quota-badge.extra {
+  background: rgba(245, 166, 35, 0.14);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+
+/* ---------- Bottom navigation: iOS Liquid Glass floating dock ---------- */
+.wx-mobile.mobile-im-shell {
+  position: relative;
+}
+.wx-mobile .mobile-bottom-nav {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(var(--hive-safe-bottom) + 10px);
+  z-index: 30;
+  margin: 0;
+  min-height: 62px;
+  padding: 6px;
+  border-radius: var(--hdl-r-pill);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  /* GEN-24.1: no backdrop-filter on the dock — it was part of the
+     gen-24 first-paint risk stack (variable font + glass blur +
+     always-on animations) on weaker WebView renderers. The capsule
+     keeps the glass look with a near-solid gradient instead. */
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(250, 248, 243, 0.9));
+  box-shadow:
+    0 18px 38px rgba(31, 28, 20, 0.18),
+    0 4px 12px rgba(31, 28, 20, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(48, 48, 56, 0.95), rgba(22, 22, 27, 0.93));
+  box-shadow:
+    0 20px 42px rgba(0, 0, 0, 0.52),
+    0 4px 14px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+/* specular sheen sweeping the top half of the capsule */
+.wx-mobile .mobile-bottom-nav::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 55%);
+  pointer-events: none;
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0) 55%);
+}
+.wx-mobile .mobile-nav-item {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--hdl-r-pill);
+  color: #84827b;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  gap: 3px;
+  padding: 7px 2px 6px;
+  transition: background-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+}
+:root:not([data-theme="dark"]) .wx-mobile .mobile-nav-item {
+  color: #8a867c;
+}
+:root:not([data-theme="dark"]) .wx-mobile .mobile-nav-item.active {
+  color: var(--hive-amber-strong, #d98e0b);
+}
+.wx-mobile .mobile-nav-item.active {
+  color: var(--hive-amber-strong, #d98e0b);
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.4),
+    0 3px 10px rgba(31, 28, 20, 0.12);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-nav-item.active {
+  color: var(--hive-amber);
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 3px 10px rgba(0, 0, 0, 0.3);
+}
+/* gen-3 amber keystone, re-homed as a small pill at the top of the active glass pill */
+.wx-mobile .mobile-nav-item.active::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 3px;
+  border-radius: var(--hdl-r-pill);
+  background: var(--hive-amber);
+}
+.wx-mobile .mobile-nav-icon {
+  position: relative;
+  display: inline-flex;
+}
+.wx-mobile .mobile-nav-icon .wx-unread-badge.mobile-nav-badge {
+  background: transparent;
+  border: none;
+  color: var(--hive-amber-strong, #d98e0b);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 0;
+  height: auto;
+  line-height: 1;
+  padding: 0;
+  top: -2px;
+  right: -12px;
+}
+:root[data-theme="dark"] .wx-mobile .mobile-nav-icon .wx-unread-badge.mobile-nav-badge {
+  color: var(--hive-amber);
+}
+.hive-nav-count {
+  position: absolute;
+  top: -2px;
+  right: -12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--hive-copper);
+}
+.wx-mobile .mobile-nav-icon .warn-dot,
+.wx-mobile .mobile-nav-icon .update-dot {
+  background: var(--hive-copper);
+}
+/* the dock floats over content: give every tab's scroll area room to clear it */
+.wx-mobile .mobile-im-scroll {
+  padding-bottom: calc(var(--hive-safe-bottom) + 96px);
+  scroll-padding-bottom: calc(var(--hive-safe-bottom) + 96px);
+}
+
+/* ---------- Contacts / Accounts ---------- */
+.wx-mobile .qq-group-list {
+  padding: 14px 16px 20px;
+  gap: 14px;
+  background: var(--hive-canvas);
+}
+.wx-mobile .qq-section {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  overflow: hidden;
+}
+.wx-mobile .qq-section-head {
+  padding: 13px 14px;
+  gap: 8px;
+}
+.wx-mobile .qq-section-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.wx-mobile .qq-section-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+}
+.wx-mobile .qq-section-body {
+  background: transparent;
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wx-mobile .qq-head-add-btn {
+  color: var(--hive-amber-strong, #d98e0b);
+  background: rgba(245, 166, 35, 0.12);
+  border-radius: var(--hdl-r-sm);
+}
+:root[data-theme="dark"] .wx-mobile .qq-head-add-btn {
+  color: var(--hive-amber);
+}
+.wx-mobile .qq-group-item,
+.wx-mobile .qq-ext-item,
+.wx-mobile .account-row {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hive-line);
+}
+.wx-mobile .qq-group-item:last-child,
+.wx-mobile .qq-ext-item:last-child,
+.wx-mobile .account-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+.wx-mobile .account-row .account-alias {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.wx-mobile .account-row .avatar-wrap {
+  flex: none;
+}
+.wx-mobile .account-row .avatar-wrap .hive-hex {
+  display: inline-flex;
+}
+.wx-mobile .account-row .quota-warning-badge,
+.wx-mobile .account-row .auth-status-badge,
+.wx-mobile .account-row .loading-status-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--hdl-r-sm);
+  padding: 1px 6px;
+}
+.wx-mobile .account-row .quota-warning-badge.low {
+  background: rgba(232, 111, 58, 0.14);
+  color: var(--hive-copper);
+}
+.wx-mobile .account-row .quota-warning-badge.critical {
+  background: rgba(224, 82, 82, 0.14);
+  color: var(--hive-crimson);
+}
+.wx-mobile .account-row .quota-warning-badge.extra {
+  background: rgba(245, 166, 35, 0.14);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+.wx-mobile .account-sub {
+  font-size: 12px;
+  color: var(--hive-muted);
+}
+.wx-mobile .account-sub .mini-quota-track {
+  border-radius: var(--hdl-r-sm);
+  overflow: hidden;
+  background: rgba(128, 124, 115, 0.22);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 calc(100% / 10 - 2px), transparent calc(100% / 10 - 2px) calc(100% / 10));
+  mask-image: repeating-linear-gradient(90deg, #000 0 calc(100% / 10 - 2px), transparent calc(100% / 10 - 2px) calc(100% / 10));
+}
+.wx-mobile .account-sub .mini-quota-fill {
+  background: var(--hive-amber);
+}
+.wx-mobile .account-sub .mini-quota-fill.low {
+  background: var(--hive-copper);
+}
+.wx-mobile .account-sub .mini-quota-fill.empty {
+  background: var(--hive-crimson);
+}
+/* Quota well (prominent card variant) */
+.wx-mobile .quota-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px 12px 2px;
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  border-bottom: none;
+  border-radius: var(--hdl-r-md) var(--hdl-r-md) 0 0;
+}
+.wx-mobile .quota-big-pct {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.wx-mobile .quota-big-label {
+  font-size: 12px;
+  color: var(--hive-muted);
+}
+.wx-mobile .quota-status-label {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.wx-mobile .account-row .quota-compact-main {
+  background: var(--hive-well);
+  padding: 6px 12px 2px;
+  gap: 8px;
+}
+.wx-mobile .account-row:has(.quota-card-head) .quota-compact-main {
+  border-left: 1px solid var(--hive-line);
+  border-right: 1px solid var(--hive-line);
+}
+.wx-mobile .account-row .quota-compact-meta {
+  background: var(--hive-well);
+  padding: 2px 12px 11px;
+  border-radius: 0;
+}
+.wx-mobile .account-row:has(.quota-card-head) .quota-compact-meta {
+  border: 1px solid var(--hive-line);
+  border-top: none;
+  border-radius: 0 0 var(--hdl-r-md) var(--hdl-r-md);
+}
+.wx-mobile .account-row:has(.quota-card-head):not(:has(.quota-compact-meta)) .quota-compact-main {
+  border: 1px solid var(--hive-line);
+  border-top: none;
+  border-radius: 0 0 var(--hdl-r-md) var(--hdl-r-md);
+  padding-bottom: 11px;
+}
+.wx-mobile .quota-bar-track {
+  height: 7px;
+  border-radius: var(--hdl-r-sm);
+  background: rgba(128, 124, 115, 0.22);
+  overflow: hidden;
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 calc(100% / 14 - 3px), transparent calc(100% / 14 - 3px) calc(100% / 14));
+  mask-image: repeating-linear-gradient(90deg, #000 0 calc(100% / 14 - 3px), transparent calc(100% / 14 - 3px) calc(100% / 14));
+}
+.wx-mobile .quota-bar-fill {
+  background: var(--hive-amber);
+  border-radius: var(--hdl-r-sm);
+}
+.wx-mobile .quota-bar-fill.low {
+  background: var(--hive-copper);
+}
+.wx-mobile .quota-bar-fill.critical {
+  background: var(--hive-crimson);
+}
+.wx-mobile .quota-bar-fill.extra {
+  background: var(--hive-amber-soft);
+}
+.wx-mobile .quota-plan-label {
+  font-size: 11px;
+  color: var(--hive-muted);
+}
+.wx-mobile .quota-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hive-muted);
+}
+.wx-mobile .quota-sub-text,
+.wx-mobile .cookie-expiry-line {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+}
+.wx-mobile .quota-extra-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+/* Account action row */
+.hive-acc-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.hive-acc-btn {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--hdl-r-md);
+  border: 1px solid var(--hive-line);
+  background: #17171d;
+  color: #c8c6be;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0 8px;
+}
+:root:not([data-theme="dark"]) .hive-acc-btn {
+  background: #ffffff;
+  color: #4c4a44;
+}
+.hive-acc-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.hive-acc-btn:active {
+  transform: scale(0.98);
+}
+.hive-acc-btn.hive-acc-chat {
+  background: #1b1b22;
+  border-color: transparent;
+  color: #f4f3ef;
+}
+:root:not([data-theme="dark"]) .hive-acc-btn.hive-acc-chat {
+  background: #efece5;
+  color: #1b1a17;
+}
+
+/* ---------- Chat (direct + group) ---------- */
+.wx-mobile .wx-mob-chat-header,
+.wx-mobile .wx-mob-group-header {
+  background: rgba(251, 250, 247, 0.95);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hive-line);
+  padding: 8px 10px;
+}
+:root[data-theme="dark"] .wx-mobile .wx-mob-chat-header,
+:root[data-theme="dark"] .wx-mobile .wx-mob-group-header {
+  background: rgba(14, 14, 18, 0.95);
+}
+.wx-mobile .cue-direct-name,
+.wx-mobile .group-chat-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.wx-mobile .wx-stage-quota-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: var(--hdl-r-sm);
+  padding: 1px 6px;
+  background: rgba(128, 124, 115, 0.14);
+  color: var(--hive-muted);
+}
+.wx-mobile .wx-stage-quota-pill.low {
+  background: rgba(232, 111, 58, 0.14);
+  color: var(--hive-copper);
+}
+.wx-mobile .wx-stage-quota-pill.critical {
+  background: rgba(224, 82, 82, 0.14);
+  color: var(--hive-crimson);
+}
+.wx-mobile .wx-stage-mode-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: var(--hdl-r-sm);
+  padding: 1px 6px;
+  background: rgba(245, 166, 35, 0.12);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+.wx-mobile .wx-mode-seg {
+  background: var(--hive-well);
+  border-radius: var(--hdl-r-sm);
+  padding: 2px;
+}
+.wx-mobile .wx-mode-seg .wx-mode-opt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: var(--hdl-r-sm);
+  padding: 2px 8px;
+  color: var(--hive-muted);
+}
+.wx-mobile .wx-mode-seg .wx-mode-opt.active {
+  background: var(--hive-elevated);
+  color: var(--hive-amber-strong, #d98e0b);
+  font-weight: 600;
+}
+.hive-quota-hairline {
+  height: 2px;
+  flex: none;
+  background: rgba(128, 124, 115, 0.18);
+  overflow: hidden;
+}
+.hive-quota-hairline > i {
+  display: block;
+  height: 100%;
+  background: var(--hive-amber);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+.hive-quota-hairline.st-low > i {
+  background: var(--hive-copper);
+}
+.hive-quota-hairline.st-used_up > i {
+  background: var(--hive-crimson);
+}
+
+.wx-mobile .group-messages {
+  background: var(--hive-canvas);
+  padding: 16px;
+  gap: 20px;
+}
+.wx-mobile .group-msg {
+  max-width: 100%;
+}
+.wx-mobile .group-msg.assistant {
+  width: 100%;
+  gap: 0;
+}
+.wx-mobile .group-msg-avatar,
+.wx-mobile .group-msg-avatar-btn {
+  display: none;
+}
+.wx-mobile .group-msg-meta,
+.wx-mobile .group-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.wx-mobile .group-msg-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hive-ink);
+  opacity: 0.88;
+}
+.wx-mobile .group-msg-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+}
+.wx-mobile .group-provider-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+}
+.wx-mobile .group-bubble.assistant {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  padding: 14px 16px;
+  font-size: 15px;
+  line-height: 1.62;
+  color: var(--hive-ink);
+  box-shadow: none;
+  width: 100%;
+}
+.wx-mobile .group-bubble.assistant.needs-auth {
+  border-color: rgba(232, 111, 58, 0.45);
+}
+.wx-mobile .group-bubble.assistant.has-error {
+  border-color: rgba(224, 82, 82, 0.45);
+}
+.wx-mobile .group-msg.user {
+  max-width: 85%;
+  gap: 0;
+}
+.wx-mobile .group-msg.user .chat-user-avatar {
+  display: none;
+}
+.wx-mobile .group-bubble.user {
+  background: #fdf3dd;
+  border: 1px solid rgba(245, 166, 35, 0.35);
+  color: #1b1a17;
+  border-radius: var(--hdl-r-lg);
+  border-top-right-radius: 5px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 1.55;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .wx-mobile .group-bubble.user {
+  background: #1c1914;
+  border-color: rgba(245, 166, 35, 0.25);
+  color: #f4f3ef;
+}
+.hive-msg-caption {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+  padding-right: 4px;
+  text-align: right;
+}
+.wx-mobile .chat-msg-actions .mini-link-btn {
+  font-size: 11px;
+  color: var(--hive-subtle);
+}
+.wx-mobile .group-status-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: var(--hdl-r-sm);
+  padding: 1px 6px;
+  background: rgba(245, 166, 35, 0.14);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+.wx-mobile .group-status-pill.warn {
+  background: rgba(232, 111, 58, 0.16);
+  color: var(--hive-copper);
+}
+.wx-mobile .group-status-pill.err {
+  background: rgba(224, 82, 82, 0.16);
+  color: var(--hive-crimson);
+}
+.wx-mobile .chat-time-divider span {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hive-subtle);
+  background: transparent;
+}
+.wx-mobile .group-empty-chat {
+  padding: 56px 24px;
+  text-align: center;
+}
+.wx-mobile .group-empty-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.wx-mobile .group-empty-desc {
+  font-size: 13px;
+  color: var(--hive-muted);
+  line-height: 1.55;
+}
+
+/* Used-up banner: move above composer, design styling */
+.wx-mobile .wx-limit-banner {
+  order: 7;
+  margin: 0 12px 8px;
+  padding: 10px 14px;
+  border-radius: var(--hdl-r-md);
+  background: rgba(224, 82, 82, 0.12);
+  border: 1px solid rgba(224, 82, 82, 0.3);
+  color: var(--hive-ink);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wx-mobile .group-composer {
+  order: 8;
+}
+.wx-mobile .wx-limit-banner .wx-limit-switch-btn {
+  margin-left: auto;
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--hdl-r-sm);
+  background: var(--hive-amber);
+  color: #0b0b0d;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Composer dock */
+.wx-mobile .group-composer {
+  background: rgba(251, 250, 247, 0.95);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--hive-line);
+  padding: 10px 12px calc(var(--hive-safe-bottom) + 10px);
+  gap: 8px;
+}
+:root[data-theme="dark"] .wx-mobile .group-composer {
+  background: rgba(14, 14, 18, 0.95);
+}
+.wx-mobile .group-input-row {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  padding: 6px;
+  gap: 6px;
+  align-items: flex-end;
+}
+:root[data-theme="dark"] .wx-mobile .group-input-row {
+  background: #15151b;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+.wx-mobile .group-input-row:focus-within {
+  border-color: rgba(245, 166, 35, 0.55);
+}
+.wx-mobile .group-chat-input {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: var(--hdl-r-md);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--hive-ink);
+  padding: 9px 6px;
+  min-height: 40px;
+}
+.wx-mobile .group-chat-input:focus {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.wx-mobile .group-chat-input::placeholder {
+  color: var(--hive-subtle);
+}
+.wx-mobile .direct-attach-btn,
+.wx-mobile .v7-clip {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: var(--hdl-r-md);
+  border: none;
+  background: transparent;
+  color: var(--hive-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wx-mobile .group-send-btn.primary {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  padding: 0;
+  border-radius: var(--hdl-r-md);
+  background: var(--hive-amber);
+  color: #0b0b0d;
+  font-size: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.wx-mobile .group-send-btn.primary::after {
+  content: "↑";
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+.wx-mobile .group-send-btn.primary:disabled {
+  background: #e8e4da;
+  color: #a09a8c;
+}
+:root[data-theme="dark"] .wx-mobile .group-send-btn.primary:disabled {
+  background: #23232b;
+  color: #686660;
+}
+.wx-mobile .direct-attach-chip {
+  background: var(--hive-elevated);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hive-ink);
+  padding: 4px 4px 4px 8px;
+}
+.wx-mobile .group-target-chip {
+  border-radius: var(--hdl-r-pill);
+  border: 1px solid var(--hive-line);
+  background: var(--hive-surface);
+  color: var(--hive-muted);
+}
+.wx-mobile .group-target-chip.active {
+  background: rgba(245, 166, 35, 0.14);
+  border-color: rgba(245, 166, 35, 0.45);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+
+/* ---------- Me ---------- */
+.wx-mobile .me-scroll-content {
+  padding: 16px 16px 28px;
+  gap: 18px;
+  background: var(--hive-canvas);
+}
+.wx-mobile .me-profile-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  padding: 16px;
+  flex-wrap: wrap;
+}
+.wx-mobile .me-profile-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23F5A623' stroke-opacity='0.30' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 44px 76px;
+  -webkit-mask-image: linear-gradient(225deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 78%, rgba(0, 0, 0, 0.32) 100%);
+  mask-image: linear-gradient(225deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 78%, rgba(0, 0, 0, 0.32) 100%);
+  pointer-events: none;
+}
+:root:not([data-theme="dark"]) .wx-mobile .me-profile-card::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cg fill='none' stroke='%23D98E0B' stroke-opacity='0.32' stroke-width='1'%3E%3Cpath d='M22 0L44 12.7v25.4L22 50.8 0 38.1V12.7L22 0z'/%3E%3Cpath d='M22 50.8L44 63.5V76M0 76V63.5L22 50.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+.wx-mobile .me-profile-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--hdl-r-md);
+  position: relative;
+}
+.wx-mobile .me-profile-meta {
+  position: relative;
+}
+.wx-mobile .me-profile-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--hive-ink);
+}
+.wx-mobile .me-profile-sub {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hive-muted);
+}
+.hive-me-stats {
+  position: relative;
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  border-top: 1px solid var(--hive-line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.hive-me-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 12px;
+}
+.hive-me-stat:first-child {
+  padding-left: 2px;
+}
+.hive-me-stat + .hive-me-stat {
+  border-left: 1px solid var(--hive-line);
+}
+.hive-me-stat-num {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.hive-me-stat-num.amber {
+  color: var(--hive-amber-strong, #d98e0b);
+}
+:root[data-theme="dark"] .hive-me-stat-num.amber {
+  color: var(--hive-amber);
+}
+.hive-me-stat-label {
+  font-size: 11px;
+  color: var(--hive-muted);
+}
+.wx-mobile .me-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hive-muted);
+  padding: 0 4px;
+  margin-bottom: -10px;
+}
+.wx-mobile .me-section {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  overflow: hidden;
+}
+.wx-mobile .me-cell {
+  padding: 14px 16px;
+  gap: 12px;
+}
+.wx-mobile .me-cell + .me-cell::after {
+  left: 16px;
+  background: var(--hive-line);
+}
+.wx-mobile .me-cell-icon {
+  background: transparent;
+  color: var(--hive-muted);
+}
+.wx-mobile .me-cell-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hive-ink);
+}
+.wx-mobile .me-cell-sub {
+  font-size: 12px;
+  color: var(--hive-muted);
+}
+.wx-mobile .me-cell-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hive-muted);
+}
+.wx-mobile .me-cell-arrow {
+  color: var(--hive-subtle);
+}
+.wx-mobile .me-update-badge {
+  background: rgba(245, 166, 35, 0.14);
+  color: var(--hive-amber-strong, #d98e0b);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--hdl-r-pill);
+  padding: 2px 8px;
+}
+.wx-mobile #v17-adv-toggle .me-cell-label {
+  color: var(--hive-amber-strong, #d98e0b);
+  font-weight: 600;
+}
+:root[data-theme="dark"] .wx-mobile #v17-adv-toggle .me-cell-label {
+  color: var(--hive-amber);
+}
+.wx-mobile #v17-adv-toggle .me-cell-icon {
+  background: transparent;
+  color: var(--hive-amber-strong, #d98e0b);
+}
+.wx-mobile #v17-adv-toggle .v17-chev {
+  color: var(--hive-subtle);
+}
+
+/* ---------- Quick menu, modals, sheets ---------- */
+.wx-mobile .mobile-quick-menu {
+  background: #ffffff;
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-md);
+  box-shadow: 0 16px 40px rgba(10, 10, 12, 0.18);
+  padding: 6px;
+}
+:root[data-theme="dark"] .wx-mobile .mobile-quick-menu {
+  background: #141419;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.wx-mobile .mobile-quick-item {
+  color: var(--hive-ink);
+  font-size: 15px;
+  border-radius: var(--hdl-r-sm);
+  padding: 10px 12px;
+}
+.wx-mobile .mobile-quick-item:active {
+  background: var(--hive-elevated);
+}
+.modal-card {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+  color: var(--hive-ink);
+}
+.modal-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.modal-input,
+.modal-textarea,
+.modal-select {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-md);
+  color: var(--hive-ink);
+}
+.modal-input:focus,
+.modal-textarea:focus,
+.modal-select:focus {
+  border-color: rgba(245, 166, 35, 0.6);
+  outline: none;
+}
+@media (max-width: 720px) {
+  .inline-modal {
+    align-items: flex-end;
+  }
+  .inline-modal .modal-card {
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--hdl-r-xl) var(--hdl-r-xl) 0 0;
+    border-bottom: none;
+  }
+  .inline-modal .cue-direct-modal {
+    width: 100%;
+    max-width: 100%;
+    height: 92vh;
+    border-radius: var(--hdl-r-xl) var(--hdl-r-xl) 0 0;
+  }
+}
+
+/* Scrollbars */
+.wx-mobile .mobile-im-scroll::-webkit-scrollbar,
+.wx-mobile .group-messages::-webkit-scrollbar {
+  width: 4px;
+}
+.wx-mobile .mobile-im-scroll::-webkit-scrollbar-thumb,
+.wx-mobile .group-messages::-webkit-scrollbar-thumb {
+  background: rgba(128, 124, 115, 0.25);
+  border-radius: var(--hdl-r-pill);
+}
+
+/* Feature panels (#v6ov) in the new language */
+#v6ov .pn {
+  background: var(--hive-surface);
+  color: var(--hive-ink);
+  border-radius: var(--hdl-r-xl) var(--hdl-r-xl) 0 0;
+  border-top: 1px solid var(--hive-line);
+}
+#v6ov .hd {
+  border-bottom: 1px solid var(--hive-line);
+}
+#v6ov .ti {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+#v6ov .x {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-ink);
+  border-radius: var(--hdl-r-md);
+}
+#v6ov .tb button {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-muted);
+}
+#v6ov .tb button.on {
+  background: var(--hive-amber);
+  border-color: var(--hive-amber);
+  color: #0b0b0d;
+}
+.v6-row {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-md);
+}
+.v6-btn {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-ink);
+  border-radius: var(--hdl-r-md);
+}
+.v6-btn.pri {
+  background: var(--hive-amber);
+  color: #0b0b0d;
+}
+.v6-in,
+.v6-ta {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-ink);
+  border-radius: var(--hdl-r-md);
+}
+#v6ov .v6-chip {
+  background: var(--hive-elevated);
+  border: 1px solid var(--hive-line);
+  color: var(--hive-ink);
+}
+#v6ov .v6-chip.on {
+  background: var(--hive-amber);
+  border-color: var(--hive-amber);
+  color: #0b0b0d;
+}
+.v6-note,
+.v6-sb {
+  color: var(--hive-muted);
+}
+.v6-mc {
+  background: var(--hive-well);
+  border: 1px solid var(--hive-line);
+}
+.v7-clip {
+  border: none;
+  color: var(--hive-muted);
+  border-radius: var(--hdl-r-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-quota-hairline > i {
+    transition: none;
+  }
+}
+
+/* ---- Gen-3 fix round (from harness screenshots) ---- */
+/* Accounts: each account row becomes its own inset card inside the section */
+.wx-mobile .account-row {
+  margin: 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+  border-radius: var(--hdl-r-lg);
+  background: var(--hive-surface);
+}
+.wx-mobile .account-row.low {
+  background: color-mix(in srgb, var(--hive-copper) 6%, var(--hive-surface));
+}
+.wx-mobile .account-row.limited {
+  background: color-mix(in srgb, var(--hive-crimson) 6%, var(--hive-surface));
+  border-color: rgba(224, 82, 82, 0.35);
+}
+.wx-mobile .account-row.active {
+  border-color: rgba(245, 166, 35, 0.45);
+}
+.wx-mobile .quota-extra-pill {
+  background: rgba(245, 166, 35, 0.12);
+  color: var(--hive-amber-soft);
+  border-color: transparent;
+  font-family: var(--font-mono);
+}
+:root:not([data-theme="dark"]) .wx-mobile .quota-extra-pill {
+  color: var(--hive-amber-strong);
+}
+.wx-mobile .hive-acc-btn {
+  white-space: nowrap;
+  font-size: 13px;
+  padding: 0 8px;
+}
+/* Chat header: quota pill must ellipsize instead of running off-screen */
+.wx-mobile .cue-direct-head-main {
+  min-width: 0;
+  flex: 1;
+}
+.wx-mobile .cue-direct-sub {
+  min-width: 0;
+  max-width: 100%;
+}
+.wx-mobile .cue-direct-sub .wx-stage-quota-pill {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Messages area: breathing room under the sticky header/hairline */
+.wx-mobile .group-messages {
+  padding-top: 20px;
+}
+
+/* ---- Gen-3 fix round 2 ---- */
+:root[data-theme="dark"] .wx-mobile .quota-extra-pill,
+:root[data-theme="dark"] .wx-mobile .quota-extra-pill.extra {
+  background: rgba(245, 166, 35, 0.14);
+  color: var(--hive-amber-soft);
+}
+:root[data-theme="dark"] .wx-mobile .quota-extra-pill.low {
+  background: rgba(232, 111, 58, 0.16);
+  color: #F0956A;
+}
+:root[data-theme="dark"] .wx-mobile .quota-extra-pill.critical {
+  background: rgba(224, 82, 82, 0.16);
+  color: #F08A8A;
+}
+:root:not([data-theme="dark"]) .wx-mobile .quota-extra-pill,
+:root:not([data-theme="dark"]) .wx-mobile .quota-extra-pill.extra {
+  background: rgba(245, 166, 35, 0.16);
+  color: var(--hive-amber-strong);
+}
+:root:not([data-theme="dark"]) .wx-mobile .quota-extra-pill.low {
+  background: rgba(232, 111, 58, 0.14);
+  color: #B44A1B;
+}
+:root:not([data-theme="dark"]) .wx-mobile .quota-extra-pill.critical {
+  background: rgba(224, 82, 82, 0.12);
+  color: #B33535;
+}
+.wx-mobile .inline-modal .group-messages {
+  padding-top: 58px;
+}
+
+/* =====================================================================
+   GEN-4 — Telegram-style colored icon tiles (user: "icon-nya warna-warni
+   di bagian Me"). Gen-3 palette, layout and typography are untouched;
+   the ONLY change is that Me menu glyphs (plus our feature entries in
+   the + menus) sit on solid rounded-square tiles, one color per item,
+   white glyph centered — like Telegram Settings.
+   ===================================================================== */
+
+/* Me menu — tile shape & white glyph (mobile layout) */
+.wx-mobile .me-cell-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--hdl-r-sm);
+  color: #ffffff;
+}
+.wx-mobile .me-cell-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Me menu — one tile color per item (Telegram iOS settings family) */
+#open-dashboard-btn .me-cell-icon {
+  background: #3390ec;
+  color: #ffffff;
+}
+#open-custom-provider-btn .me-cell-icon {
+  background: #8774e1;
+  color: #ffffff;
+}
+#open-prompt-templates-btn .me-cell-icon {
+  background: #f69b1d;
+  color: #ffffff;
+}
+#sync-btn .me-cell-icon {
+  background: #34c759;
+  color: #ffffff;
+}
+#manage-external-agents-btn .me-cell-icon {
+  background: #26a69a;
+  color: #ffffff;
+}
+#create-group-btn .me-cell-icon {
+  background: #ff5a76;
+  color: #ffffff;
+}
+#proxy-pool-btn .me-cell-icon {
+  background: #af52de;
+  color: #ffffff;
+}
+#settings-btn .me-cell-icon {
+  background: #8e8e93;
+  color: #ffffff;
+}
+#theme-toggle-btn .me-cell-icon {
+  background: #5856d6;
+  color: #ffffff;
+}
+#check-update-btn .me-cell-icon {
+  background: #32ade6;
+  color: #ffffff;
+}
+#community-btn .me-cell-icon {
+  background: #2aabee;
+  color: #ffffff;
+}
+/* Advanced toggle: slate tile; its slider knobs are fill-based, whiten them */
+.wx-mobile #v17-adv-toggle .me-cell-icon {
+  background: #5e7a99;
+  color: #ffffff;
+}
+#v17-adv-toggle .me-cell-icon svg circle {
+  fill: rgba(255, 255, 255, 0.92);
+}
+
+/* Feature entries in the + menus — same tile treatment, own colors */
+.wx-mobile .mobile-quick-item[data-quick-action="hive-spaces"] > svg,
+.wx-mobile .mobile-quick-item[data-quick-action="hive-media"] > svg,
+.wx-mobile .mobile-quick-item[data-quick-action="hive-board"] > svg,
+.wx-mobile .mobile-quick-item[data-quick-action="hive-avatars"] > svg {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: var(--hdl-r-sm);
+  color: #ffffff;
+  flex: none;
+}
+.wx-mobile .mobile-quick-item[data-quick-action="hive-spaces"] > svg {
+  background: #6c5ce7;
+}
+.wx-mobile .mobile-quick-item[data-quick-action="hive-media"] > svg {
+  background: #f25c7a;
+}
+.wx-mobile .mobile-quick-item[data-quick-action="hive-board"] > svg {
+  background: #00a896;
+}
+.wx-mobile .mobile-quick-item[data-quick-action="hive-avatars"] > svg {
+  background: #e85d9e;
+}
+.wx-plus-item[data-desktop-quick-action="hive-spaces"] .wx-plus-icon,
+.wx-plus-item[data-desktop-quick-action="hive-media"] .wx-plus-icon,
+.wx-plus-item[data-desktop-quick-action="hive-board"] .wx-plus-icon,
+.wx-plus-item[data-desktop-quick-action="hive-avatars"] .wx-plus-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--hdl-r-sm);
+  color: #ffffff;
+  flex: none;
+}
+.wx-plus-item[data-desktop-quick-action="hive-spaces"] .wx-plus-icon {
+  background: #6c5ce7;
+}
+.wx-plus-item[data-desktop-quick-action="hive-media"] .wx-plus-icon {
+  background: #f25c7a;
+}
+.wx-plus-item[data-desktop-quick-action="hive-board"] .wx-plus-icon {
+  background: #00a896;
+}
+.wx-plus-item[data-desktop-quick-action="hive-avatars"] .wx-plus-icon {
+  background: #e85d9e;
+}
+.wx-plus-item[data-desktop-quick-action^="hive-"] .wx-plus-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ================= Hive gen-6: beginner-friendly pass =================
+   Same gen-5 design language, kinder rhythm: looser spacing on the main
+   mobile surfaces, >=48dp primary touch targets where the structure
+   allows, plain-language mode notes next to the Direct/Web badges,
+   guiding empty states, and one-time hint cards. */
+
+/* --- Group 1: mode explainer note + framed quota word --- */
+.hive-mode-note {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hive-muted, #8a877e);
+  white-space: nowrap;
+  align-self: center;
+}
+.hive-row-pct-word {
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 2px;
+  opacity: 0.85;
+}
+
+/* --- Group 2: looser rhythm on Messages / Contacts / Me --- */
+.wx-mobile .wx-mob-chat-list {
+  gap: 12px;
+  padding: 12px 16px 22px;
+}
+.wx-mobile .wx-mob-chat-row {
+  padding: 16px 14px;
+}
+.wx-mobile .qq-section-body {
+  gap: 14px;
+  padding: 0 14px 16px;
+}
+.wx-mobile .qq-group-item,
+.wx-mobile .qq-ext-item,
+.wx-mobile .account-row {
+  padding: 14px 0;
+}
+.wx-mobile .me-cell {
+  padding: 16px;
+  min-height: 56px;
+}
+
+/* --- Group 2: bigger primary touch targets --- */
+.wx-mobile .mobile-plus-btn {
+  min-width: 48px;
+  min-height: 48px;
+}
+.wx-mobile .qq-head-add-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--hdl-r-md);
+}
+.wx-mobile .qq-head-add-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.wx-mobile .hive-acc-btn {
+  min-height: 48px;
+}
+.wx-mobile .mobile-quick-item {
+  min-height: 52px;
+}
+
+/* --- Group 3: guiding empty states --- */
+.hive-empty-title {
+  font-family: var(--hive-font-display, "Outfit", sans-serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--hive-ink, #f4f3ef);
+  text-align: center;
+}
+:root:not([data-theme="dark"]) .hive-empty-title {
+  color: var(--hive-ink, #23231f);
+}
+.hive-empty-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--hive-muted, #8a877e);
+  text-align: center;
+  max-width: 280px;
+  margin: 0 auto;
+}
+.hive-empty-guide {
+  gap: 10px;
+  padding: 36px 24px;
+}
+.hive-empty-cta {
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: var(--hdl-r-md);
+}
+.hive-contacts-guide {
+  margin: 14px 14px 4px;
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: var(--hive-surface, #131317);
+  border: 1px solid var(--hive-line, rgba(255, 255, 255, 0.08));
+  border-radius: var(--hdl-r-lg);
+}
+.hive-contacts-guide .hive-empty-cta {
+  margin-top: 4px;
+}
+.qq-empty-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0 10px;
+}
+.qq-empty-guide-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--hive-muted, #8a877e);
+}
+.qq-empty-cta {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--hdl-r-md);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* --- Group 4: one-time hint cards --- */
+.hive-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--hdl-r-md);
+  background: rgba(245, 166, 35, 0.1);
+  border: 1px solid rgba(245, 166, 35, 0.28);
+}
+.hive-pool-card .hive-hint {
+  margin-top: 12px;
+}
+.qq-group-list > .hive-hint {
+  margin: 12px 14px 2px;
+}
+.hive-hint-text {
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--hive-ink, #f4f3ef);
+}
+:root:not([data-theme="dark"]) .hive-hint-text {
+  color: var(--hive-ink, #3d3a33);
+}
+.hive-hint-x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -4px -6px 0 0;
+  border: none;
+  border-radius: var(--hdl-r-sm);
+  background: transparent;
+  color: var(--hive-muted, #8a877e);
+  font-size: 12px;
+  cursor: pointer;
+}
+.hive-hint-x:active {
+  background: rgba(245, 166, 35, 0.18);
+}
+
+/* =====================================================================
+   gen-7.4: touch & motion polish (Telegram pattern)
+   Purpose, per rule R-31:
+   - Press feedback: the WebView's platform tap highlight is not part of
+     the design and can flash blue-green on press-and-hold, so it is
+     switched off globally and every pressed state is painted by the
+     design itself (warm neutral, or the amber accent on the dock).
+   - Motion: Telegram-fast and plain. 160-200ms ease-out, a whisper of
+     directional drift on tab change, dialogs pop 0.98 -> 1. No spring,
+     no overshoot, nothing that exists only to look animated.
+   ===================================================================== */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Bottom dock: pressed state in the design's own amber, both themes */
+.wx-mobile .mobile-nav-item:active {
+  background: rgba(245, 166, 35, 0.16);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-nav-item:active {
+  background: rgba(245, 166, 35, 0.2);
+  color: var(--hive-amber);
+}
+.wx-mobile .mobile-nav-item.active:active {
+  background: rgba(245, 166, 35, 0.24);
+}
+.wx-mobile .mobile-nav-item:focus-visible {
+  outline: 2px solid var(--hive-amber);
+  outline-offset: -2px;
+}
+
+/* Header "+" (opens the quick menu): same amber press language */
+.wx-mobile .mobile-plus-btn:active {
+  background: rgba(245, 166, 35, 0.16);
+}
+
+/* Rows: one consistent warm press tint on mobile, settling in 150ms */
+.wx-mobile .wx-mob-chat-row,
+.wx-mobile .me-cell,
+.wx-mobile .qq-section-head {
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.wx-mobile .wx-mob-chat-row:active,
+.wx-mobile .me-cell:active,
+.wx-mobile .qq-section-head:active {
+  background: var(--hive-elevated);
+}
+
+/* Tab change: 200ms ease-out crossfade with a hint of travel direction.
+   The direction class is set once per switch in main.ts
+   (hive-view-enter + hive-from-left / hive-from-right). */
+@keyframes hive-view-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--hive-view-shift, 8px));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.wx-mobile .mobile-im-body.hive-view-enter {
+  animation: hive-view-in var(--dur-base) var(--ease-out);
+}
+.wx-mobile .mobile-im-body.hive-from-right {
+  --hive-view-shift: 8px;
+}
+.wx-mobile .mobile-im-body.hive-from-left {
+  --hive-view-shift: -8px;
+}
+
+/* Dialogs and menus: fade plus a 0.98 -> 1 pop, done in under 200ms */
+@keyframes hive-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hive-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.inline-modal.animate-in {
+  animation: hive-fade-in var(--dur-base) var(--ease-out);
+}
+.inline-modal.animate-in .modal-card {
+  animation: hive-pop-in var(--dur-base) var(--ease-out);
+}
+.mobile-quick-menu {
+  animation: hive-pop-in var(--dur-fast) var(--ease-out);
+  transform-origin: top right;
+}
+
+/* Quick menu grouping, Telegram-style: creation actions stay on top,
+   utilities (sync and the Hive tools below it) sit under a hairline so
+   the menu scans as "create" first, "tools" second. */
+.wx-mobile .mobile-quick-item[data-quick-action="sync"] {
+  margin-top: 5px;
+  border-top: 1px solid var(--hive-line);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-mobile .mobile-im-body.hive-view-enter,
+  .inline-modal.animate-in,
+  .inline-modal.animate-in .modal-card,
+  .mobile-quick-menu {
+    animation: none;
+  }
+}
+
+/* gen8-B9: per-account identity colour bleeding into list rows.
+   GEN-23 (audit S2): the inset identity stripe on every row is
+   REMOVED — it duplicated the hex avatar's colour (the hex alone
+   carries identity now). */
+
+/* gen8-B9: Me hub sub-pages */
+.hive-me-back {
+  background: transparent;
+  border: none;
+  color: var(--hive-amber, #f5a623);
+  font-size: 24px;
+  line-height: 1;
+  padding: 2px 10px 4px 2px;
+  cursor: pointer;
+}
+.hive-me-foot {
+  margin: 14px 4px 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--hive-muted);
+}
+.hive-me-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+.hive-lang-select {
+  max-width: 46%;
+  flex: 0 1 auto;
+}
+.hive-zoom-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.hive-zoom-chip {
+  border: 1px solid var(--hive-line);
+  background: transparent;
+  color: var(--hive-muted);
+  border-radius: var(--hdl-r-pill);
+  padding: 4px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hive-zoom-chip.active {
+  border-color: var(--hive-amber, #f5a623);
+  color: var(--hive-amber, #f5a623);
+}
+#hive-ntf-toggle {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--hive-amber, #f5a623);
+  flex: 0 0 auto;
+}
+
+/* ============================================================
+   GEN-9 — Chat experience in the iOS design language.
+   OpenBot supplies the interaction patterns (identity colour,
+   approval cards, team room, per-agent status); iOS supplies
+   the visual language: grouped inset-card surfaces, large-title
+   hierarchy, sheet-style approval cards, SF-like font stack on
+   chat surfaces, and iOS-standard spring easing. The amber Hive
+   identity is kept — this is iOS language, not an Apple clone.
+   Scoped to .hive-chat-ios (direct + group stages) so the rest
+   of the app keeps its existing brand typography.
+   ============================================================ */
+.hive-chat-ios {
+  --hive-ios-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --hive-ios-spring: cubic-bezier(0.28, 0.9, 0.32, 1.18);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.hive-chat-ios .group-messages {
+  scroll-behavior: smooth;
+}
+
+/* Bubbles as iOS inset cards: assistant = grouped surface card with a
+   soft shadow and a subtle identity-colour edge; user = amber card. */
+.hive-chat-ios .group-bubble.assistant {
+  border-radius: var(--hdl-r-lg);
+  border: 1px solid color-mix(in srgb, var(--idc, #8e8e93) 22%, transparent);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--idc, transparent) 55%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    0 8px 24px rgba(0, 0, 0, 0.12);
+  transition: border-color var(--dur-slow) var(--hive-ios-ease), box-shadow var(--dur-slow) var(--hive-ios-ease);
+}
+.hive-chat-ios .group-bubble.user {
+  border-radius: var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-sm) var(--hdl-r-lg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+.hive-chat-ios .group-bubble.assistant {
+  border-radius: var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-sm);
+}
+.hive-chat-ios .group-msg-name {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: color-mix(in srgb, var(--idc, inherit) 65%, currentColor);
+}
+.hive-chat-ios .group-status-pill {
+  border-radius: var(--hdl-r-pill);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: background-color var(--dur-slow) var(--hive-ios-ease), color var(--dur-slow) var(--hive-ios-ease);
+}
+.hive-chat-ios .group-status-pill.streaming,
+.hive-chat-ios .group-status-pill.sending {
+  animation: hive-ios-pulse 1.6s var(--hive-ios-ease) infinite;
+}
+@keyframes hive-ios-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* Composer as a floating liquid-glass capsule (iOS language). */
+.hive-chat-ios .group-composer {
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+}
+.hive-chat-ios .group-input-row {
+  border-radius: var(--hdl-r-xl);
+  transition: box-shadow var(--dur-slow) var(--hive-ios-ease), border-color var(--dur-slow) var(--hive-ios-ease);
+}
+.hive-chat-ios .group-send-btn {
+  border-radius: var(--hdl-r-pill);
+  font-weight: 600;
+  transition: transform var(--dur-base) var(--hive-ios-spring), background-color var(--dur-base) var(--hive-ios-ease), opacity var(--dur-base) var(--hive-ios-ease);
+}
+.hive-chat-ios .group-send-btn:active {
+  transform: scale(0.94);
+}
+
+/* Approval card as an iOS sheet/alert card: big radius, layered soft
+   shadow, presentation animation, separated action row — the primary
+   (allow) action is a filled amber pill, secondary actions are quiet
+   ghost pills. The card only exists while the underlying turn is
+   genuinely paused in Rust awaiting resolve_direct_approval. */
+.hive-approval-card {
+  border-radius: var(--hdl-r-xl) !important;
+  padding: 16px !important;
+  border: 1px solid color-mix(in srgb, var(--hive-amber, #f5a623) 35%, transparent) !important;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    0 18px 44px rgba(0, 0, 0, 0.3) !important;
+  animation: hive-sheet-in var(--dur-slow) var(--ease-bee) both;
+}
+@keyframes hive-sheet-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.hive-approval-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.hive-approval-badge {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--hdl-r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: #1c1206;
+  background: var(--hive-amber, #f5a623);
+}
+.hive-approval-head-text {
+  min-width: 0;
+}
+.hive-approval-card .direct-approval-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.hive-approval-sub {
+  font-size: 13px;
+  opacity: 0.72;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.hive-approval-card .direct-approval-summary {
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border-radius: var(--hdl-r-md);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  margin-bottom: 12px;
+  word-break: break-word;
+}
+.hive-approval-card .direct-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hive-approval-card .direct-approve-action-btn {
+  border-radius: var(--hdl-r-pill) !important;
+  padding: 9px 18px !important;
+  font-size: 15px !important;
+  font-weight: 600;
+  min-height: 40px;
+  transition: transform var(--dur-base) var(--ease-bee), opacity var(--dur-base) var(--ease-out);
+}
+.hive-approval-card .direct-approve-action-btn:active {
+  transform: scale(0.95);
+}
+.hive-approval-card .direct-approve-action-btn.primary {
+  background: var(--hive-amber, #f5a623) !important;
+  color: #1c1206 !important;
+  border-color: transparent !important;
+}
+
+/* Team-room bar: an iOS grouped inset card under the group header.
+   Coordinator line on top, member chips with identity colour and a
+   live status dot below. */
+.hive-team-bar {
+  margin: 10px 12px 2px;
+  padding: 12px 14px;
+  border-radius: var(--hdl-r-lg);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 10px 26px rgba(0, 0, 0, 0.1);
+  animation: hive-sheet-in var(--dur-slow) var(--ease-bee) both;
+}
+.hive-team-coord {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.hive-team-coord-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #1c1206;
+  background: var(--hive-amber, #f5a623);
+  border-radius: var(--hdl-r-pill);
+  padding: 3px 9px;
+}
+.hive-team-coord-text {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+.hive-team-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* GEN-23 (audit T5): member pills are neutral grey now; the only
+   colour is the identity dot. (Before: each pill was tinted with its
+   member's identity colour, which read as random olive/teal/steel
+   hues side by side; status lives in the status text.) */
+.hive-team-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border-radius: var(--hdl-r-pill);
+  font-size: 13px;
+  background: var(--hive-elevated);
+  border: 1px solid var(--hive-line);
+}
+.hive-team-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--hdl-r-pill);
+  background: var(--idc, #8e8e93);
+  flex: 0 0 auto;
+}
+.hive-team-member.st-busy .hive-team-dot {
+  animation: hive-ios-pulse 1.4s var(--ease-out) infinite;
+}
+.hive-team-member.st-offline { opacity: 0.55; }
+.hive-team-name {
+  font-weight: 600;
+}
+.hive-team-status {
+  opacity: 0.72;
+  font-size: 12px;
+}
+
+/* Per-agent identity on group assistant messages: the sender name and
+   the bubble edge take the member's identity colour (set as --idc on
+   .hive-team-msg). */
+.hive-team-msg .group-msg-name {
+  color: color-mix(in srgb, var(--idc, inherit) 70%, currentColor);
+}
+
+/* Location preset chips reuse .preset-chip; mark the active one with
+   the same amber treatment as the zoom chips. */
+.preset-chip.active {
+  border-color: var(--hive-amber, #f5a623);
+  color: var(--hive-amber, #f5a623);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-approval-card,
+  .hive-team-bar {
+    animation: none;
+  }
+  .hive-chat-ios .group-status-pill.streaming,
+  .hive-chat-ios .group-status-pill.sending,
+  .hive-team-member.st-busy .hive-team-dot {
+    animation: none;
+  }
+}
+
+/* ============================================================
+   GEN-10 — Chat rebuilt to the WhatsApp-iOS / Telegram standard.
+   Gen-9 only re-skinned the old boxed bubbles; Adam rejected it
+   ("direct chatnya ga berubah"). This layer is structural:
+   - assistant turns are PLAIN blocks (no card, no border, no
+     background): small avatar + account name in the identity
+     colour, text directly on the chat background, time in a
+     small footer line — the Telegram reading flow;
+   - user turns are compact rounded bubbles with a tail corner
+     and tight grouping (consecutive messages from the same side
+     collapse: avatar/name not repeated, spacing tightens);
+   - the composer is a WA-iOS pill: attach/template inside the
+     pill, a circular amber send button beside it;
+   - failures are a compact inline row (.hive-msg-failed), never
+     a card; approvals are a slim note into the Perlu kamu room.
+   Scoped to .hive-chat-tg (direct + group stages). The mobile
+   shell (.wx-mobile) rules get extra specificity where the old
+   card treatment lived there.
+   ============================================================ */
+.hive-chat-tg {
+  --hive-ios-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --hive-ios-spring: cubic-bezier(0.28, 0.9, 0.32, 1.18);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Chat background: the stage colour with a whisper of the account
+   identity colour at the top. (GEN-23, audit S4: the gen-10 dot
+   texture layer is removed — a generic dot grid, and it drifted.) */
+.hive-chat-tg .group-messages {
+  background-color: var(--stage-bg);
+  gap: 12px;
+  scroll-behavior: smooth;
+}
+.wx-mobile .hive-chat-tg .group-messages {
+  background-color: var(--hive-canvas);
+  gap: 14px;
+  padding: 14px 16px 18px;
+}
+
+/* ---- Message rows & grouping ---- */
+.hive-chat-tg .group-msg {
+  max-width: 94%;
+}
+.hive-chat-tg .group-msg.user {
+  max-width: 82%;
+}
+.hive-chat-tg .group-msg.is-grouped {
+  margin-top: -7px;
+}
+.hive-chat-tg .group-msg.is-grouped .group-msg-avatar,
+.hive-chat-tg .group-msg.is-grouped .group-msg-avatar-btn {
+  visibility: hidden;
+}
+.hive-chat-tg .group-msg.is-grouped .group-msg-meta,
+.hive-chat-tg .group-msg.is-grouped .group-msg-head {
+  display: none;
+}
+
+/* Assistant avatar: small circle (also restored on mobile, where the
+   old layer hid it — Telegram shows who is speaking). */
+.hive-chat-tg .group-msg-avatar,
+.hive-chat-tg .group-msg-avatar-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: var(--hdl-r-pill);
+  overflow: hidden;
+  margin-top: 1px;
+}
+.hive-chat-tg .group-msg-avatar img,
+.hive-chat-tg .group-msg-avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--hdl-r-pill);
+}
+.hive-chat-tg .group-msg-avatar .avatar,
+.hive-chat-tg .group-msg-avatar-btn .avatar {
+  border-radius: var(--hdl-r-pill);
+}
+.wx-mobile .hive-chat-tg .group-msg.assistant {
+  width: auto;
+  gap: 8px;
+}
+.wx-mobile .hive-chat-tg .group-msg-avatar,
+.wx-mobile .hive-chat-tg .group-msg-avatar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+
+/* Name line: identity colour, Telegram placement (above the text). */
+.hive-chat-tg .group-msg-meta,
+.hive-chat-tg .group-msg-head {
+  margin-bottom: 2px;
+  gap: 7px;
+}
+.wx-mobile .hive-chat-tg .group-msg-meta,
+.wx-mobile .hive-chat-tg .group-msg-head {
+  margin-bottom: 2px;
+}
+.hive-chat-tg .group-msg-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: color-mix(in srgb, var(--idc, #d98e0b) 68%, currentColor);
+}
+.wx-mobile .hive-chat-tg .group-msg-name {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--idc, #d98e0b) 68%, currentColor);
+  opacity: 1;
+}
+
+/* Assistant = plain block. No background, border, shadow or radius —
+   the text sits directly on the chat background. */
+.hive-chat-tg .group-bubble.assistant,
+.wx-mobile .hive-chat-tg .group-bubble.assistant {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  width: auto;
+  font-size: 15px;
+  line-height: 1.58;
+}
+.hive-chat-tg .group-bubble.assistant .group-msg-pending {
+  padding: 2px 0;
+}
+
+/* User = compact amber bubble with a tail corner. */
+.hive-chat-tg .group-bubble.user {
+  background: var(--hive-amber, #f5a623);
+  border: none;
+  color: #1c1206;
+  border-radius: var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-sm) var(--hdl-r-lg);
+  padding: 8px 12px 7px;
+  font-size: 15px;
+  line-height: 1.5;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="dark"] .wx-mobile .hive-chat-tg .group-bubble.user,
+:root[data-theme="dark"] .hive-chat-tg .group-bubble.user {
+  background: var(--hive-amber, #f5a623);
+  border: none;
+  color: #1c1206;
+}
+.hive-chat-tg .group-bubble.user .md-link {
+  color: #1c1206;
+  text-decoration: underline;
+}
+.hive-chat-tg .group-bubble.user .md-inline-code {
+  background: rgba(0, 0, 0, 0.13);
+}
+.hive-chat-tg .group-bubble.user .group-msg-foot {
+  color: rgba(28, 18, 6, 0.6);
+  margin-top: 3px;
+  text-align: right;
+}
+.hive-chat-tg .group-msg.user .chat-user-avatar {
+  display: none;
+}
+
+/* Time / copy footer lines (WA placement: small, under the text). */
+.hive-chat-tg .hive-msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.hive-chat-tg .hive-msg-foot .mini-link-btn {
+  font-size: 11px;
+  font-weight: 500;
+}
+.hive-chat-tg .hive-msg-caption {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.hive-chat-tg .hive-msg-caption .hive-msg-copy {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Date separator: small centred pill. */
+.hive-chat-tg .chat-time-divider {
+  margin: 6px 0 0;
+}
+.hive-chat-tg .chat-time-divider span,
+.wx-mobile .hive-chat-tg .chat-time-divider span {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 11px;
+  border-radius: var(--hdl-r-pill);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--text-muted);
+}
+
+/* Status pills keep the gentle busy pulse from gen-9. */
+.hive-chat-tg .group-status-pill {
+  border-radius: var(--hdl-r-pill);
+  font-weight: 600;
+}
+.hive-chat-tg .group-status-pill.streaming,
+.hive-chat-tg .group-status-pill.sending {
+  animation: hive-ios-pulse 1.6s var(--ease-out) infinite;
+}
+
+/* ---- Compact failed row (replaces the giant error card) ---- */
+.hive-msg-failed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #e5484d;
+}
+.hive-msg-failed-mark {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: var(--hdl-r-pill);
+  background: #e5484d;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-msg-failed.is-auth {
+  color: #d97706;
+}
+.hive-msg-failed.is-auth .hive-msg-failed-mark {
+  background: #f59e0b;
+}
+.hive-msg-failed-label {
+  font-weight: 600;
+}
+.hive-msg-failed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 13px;
+}
+.hive-msg-failed-act {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hive-amber-strong, #d98e0b);
+  cursor: pointer;
+}
+.hive-msg-failed-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- Slim approval note (the decision lives in Perlu kamu) ---- */
+.hive-approval-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: var(--hdl-r-md);
+  border: 1px dashed color-mix(in srgb, var(--hive-amber, #f5a623) 55%, transparent);
+  background: color-mix(in srgb, var(--hive-amber, #f5a623) 10%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bee), background-color var(--dur-base) var(--ease-out);
+}
+.hive-approval-note:active {
+  transform: scale(0.98);
+}
+.hive-approval-note-badge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--hdl-r-pill);
+  background: var(--hive-amber, #f5a623);
+  color: #1c1206;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-approval-note-text {
+  flex: 1;
+  min-width: 0;
+}
+.hive-approval-note-arrow {
+  opacity: 0.55;
+  font-size: 17px;
+  line-height: 1;
+}
+
+/* ---- WA-iOS composer: pill + circular send ---- */
+.hive-chat-tg .group-composer {
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+}
+.hive-composer-row {
+  align-items: flex-end;
+  gap: 8px;
+}
+.hive-composer-pill {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  background: var(--stage-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--hdl-r-xl);
+  padding: 4px 6px 4px 4px;
+  transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.hive-composer-pill:focus-within {
+  border-color: color-mix(in srgb, var(--hive-amber, #f5a623) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hive-amber, #f5a623) 20%, transparent);
+}
+.hive-composer-pill .group-chat-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--hdl-r-lg);
+  padding: 8px 6px;
+  min-height: 38px;
+  resize: none;
+}
+.hive-composer-pill .group-chat-input:focus {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.hive-pill-btn {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--hdl-r-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 17px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.hive-pill-btn:active {
+  transform: scale(0.92);
+}
+.hive-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.hive-send-round {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--hdl-r-pill);
+  border: none;
+  background: var(--hive-amber, #f5a623);
+  color: #1c1206;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--hive-amber, #f5a623) 38%, transparent);
+  transition: transform var(--dur-base) var(--ease-bee), opacity var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out);
+}
+.hive-send-round:active {
+  transform: scale(0.92);
+}
+.hive-send-round:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: default;
+}
+.hive-send-round.is-stop {
+  background: transparent;
+  border: 1.5px solid #e5484d;
+  color: #e5484d;
+  box-shadow: none;
+}
+/* Mobile: the old row chrome moves onto the pill itself. */
+.wx-mobile .hive-chat-tg .group-input-row {
+  background: transparent;
+  border: none;
+  padding: 0;
+  gap: 8px;
+}
+.wx-mobile .hive-chat-tg .hive-composer-pill {
+  background: var(--hive-well);
+  border-color: var(--hive-line);
+}
+:root[data-theme="dark"] .wx-mobile .hive-chat-tg .hive-composer-pill {
+  background: #15151b;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+.wx-mobile .hive-chat-tg .hive-pill-btn {
+  color: var(--hive-muted);
+}
+
+/* ---- Perlu kamu: header badge + room (inside #v6ov) ---- */
+.mobile-ny-btn {
+  position: relative;
+}
+.hive-ny-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--hdl-r-pill);
+  background: #e5484d;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+#v6ov .v6ov-ny-count:not(:empty) {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 17px;
+  padding: 0 5px;
+  border-radius: var(--hdl-r-pill);
+  background: #e5484d;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  vertical-align: 1px;
+}
+#v6ov .tb button.on .v6ov-ny-count:not(:empty) {
+  background: #0b0b0d;
+  color: #f5a623;
+}
+.ny-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ny-sec + .ny-sec {
+  margin-top: 6px;
+}
+.ny-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #9b9992;
+}
+.ny-sec-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--hdl-r-pill);
+  background: rgba(229, 72, 77, 0.18);
+  color: #ff8589;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.ny-card {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0d10;
+  border-radius: var(--hdl-r-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ny-card-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ny-card-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ny-card-time {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #9b9992;
+  font-variant-numeric: tabular-nums;
+}
+.ny-card-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #f4f3ef;
+  word-break: break-word;
+}
+.ny-card-err {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #ff8589;
+  word-break: break-word;
+}
+.ny-card-err.is-auth {
+  color: #f5a623;
+}
+.ny-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.ny-approval {
+  margin-top: 0;
+}
+.ny-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 42px 24px;
+}
+.ny-empty-check {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--hdl-r-pill);
+  background: rgba(52, 199, 89, 0.16);
+  color: #34c759;
+  font-size: 24px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-chat-tg .group-status-pill.streaming,
+  .hive-chat-tg .group-status-pill.sending {
+    animation: none;
+  }
+  .hive-send-round,
+  .hive-approval-note {
+    transition: none;
+  }
+}
+
+/* ============================================================
+   GEN-10.1 — Compact chat header (.hive-hdr2) + hub settings.
+   Adam's verdict on gen-10: the chat itself is good, but the top
+   area is cluttered ("bagian atas semrawut") — back/name/mode
+   switcher/note/plan line/action row/quota hairline were stacked
+   in five layers. The header is now ONE main row (back, avatar +
+   name, one merged plan·quota subtitle, icon-only actions) plus
+   ONE slim second row holding only the mode segmented pill and
+   small chips. An open search field replaces the header in place.
+   The same release moves the app settings into the Me hub pages:
+   iOS switches/sliders/chips below (.hive-ios-switch, .hive-set-*).
+   ============================================================ */
+.hive-hdr2 {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.hive-hdr2-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+.hive-hdr2-avatar {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-hdr2-avatar > img,
+.hive-hdr2-avatar > .cue-direct-logo,
+.hive-hdr2-avatar > .stage-logo-tile {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--hdl-r-pill);
+  object-fit: cover;
+  flex: none;
+}
+.hive-hdr2-avatar > .stage-logo-tile {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-hdr2-avatar > .stage-logo-tile img {
+  width: 22px;
+  height: 22px;
+}
+.hive-hdr2-avatar > .wx-chat-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--hdl-r-pill);
+}
+.hive-hdr2-avatar .wx-hdr-presence {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  border: 2px solid var(--wx-mob-bar, #111);
+  box-sizing: content-box;
+}
+.hive-hdr2-titlecol {
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+.hive-hdr2-namerow {
+  flex-wrap: nowrap;
+}
+.hive-hdr2 .cue-direct-name {
+  font-size: 15px;
+}
+.hive-hdr2-sub {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-hdr2-subtxt.critical {
+  color: var(--hive-crimson, #e5484d);
+}
+.hive-hdr2-actions {
+  gap: 2px;
+}
+/* GEN-10.2 — the rule above only set `gap`, but the actions div also
+   carries .group-header-actions + .cue-direct-actions, whose mobile
+   rules (.mobile-shell … { width: 100%; overflow-x: auto }) outrank a
+   single-class selector: the actions ate the whole header row and the
+   title column (flex:1, min-width:0) collapsed to 0px, so the account
+   name and the merged subtitle vanished (caught by the gen-10.1
+   preview render, gen101_chat_dark.png). Neutralise the inherited
+   rules at higher specificity: actions size to their content, the
+   title column keeps its space and ellipsises instead of vanishing,
+   and the back button / avatar are never squeezed. */
+.wx-mobile .hive-hdr2 .hive-hdr2-actions,
+.mobile-shell .hive-hdr2 .hive-hdr2-actions {
+  width: auto;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+.wx-mobile .hive-hdr2 .hive-hdr2-titlecol,
+.mobile-shell .hive-hdr2 .hive-hdr2-titlecol {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hive-hdr2 .hive-hdr2-namerow {
+  min-width: 0;
+}
+.hive-hdr2-main > .mobile-chat-back-btn {
+  flex: none;
+}
+.hive-hdr2-actions .wx-hdr-btn {
+  border-color: transparent;
+  background: transparent;
+}
+.hive-hdr2-actions .wx-hdr-btn.icon-only {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--hdl-r-pill);
+  position: relative;
+}
+.hive-hdr2-count {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  background: var(--hive-amber, #f5a623);
+  color: #0b0b0d;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  border-radius: var(--hdl-r-pill);
+  padding: 2px 5px;
+}
+.hive-hdr2-second {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.hive-hdr2-second .btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: var(--hdl-r-pill);
+}
+.hive-hdr2-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--hdl-r-pill);
+  border: 1px solid var(--hive-line, rgba(128, 124, 115, 0.3));
+  background: transparent;
+  color: var(--hive-muted, #8e8e93);
+  font-size: 12px;
+  cursor: pointer;
+  flex: none;
+}
+.hive-hdr2-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* Search replaces the header row in place (mobile direct + group). */
+.wx-mobile .hive-hdr2-search {
+  background: var(--wx-mob-bar);
+  border-bottom: 1px solid var(--wx-mob-divider);
+  padding: 8px 10px;
+}
+.wx-mobile .direct-fullscreen-overlay .hive-hdr2-search {
+  padding: calc(max(var(--hive-safe-top), 48px) + 6px) calc(var(--hive-safe-right) + 12px) 10px calc(var(--hive-safe-left) + 12px);
+}
+:root[data-platform="ios"] .wx-mobile .direct-fullscreen-overlay .hive-hdr2-search {
+  padding: calc(var(--hive-safe-top) + 6px) calc(var(--hive-safe-right) + 12px) 10px calc(var(--hive-safe-left) + 12px);
+}
+
+/* ---- Hub settings controls (gen-10.1 workstream 2) ---- */
+.hive-ios-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 51px;
+  height: 31px;
+  border-radius: var(--hdl-r-pill);
+  border: none;
+  background: rgba(128, 124, 115, 0.35);
+  position: relative;
+  cursor: pointer;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  outline: none;
+  transition: background var(--dur-base) var(--ease-out);
+}
+.hive-ios-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: var(--hdl-r-pill);
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.hive-ios-switch:checked {
+  background: #34c759;
+}
+.hive-ios-switch:checked::after {
+  transform: translateX(20px);
+}
+#hive-ntf-toggle.hive-ios-switch {
+  width: 51px;
+  height: 31px;
+}
+.hive-set-slider {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--hive-amber, #f5a623);
+}
+.hive-set-hint {
+  padding: 10px 16px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--hive-muted);
+}
+.hive-set-action-row {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.hive-me-row .notify-sound-presets {
+  justify-content: flex-end;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hive-ios-switch,
+  .hive-ios-switch::after {
+    transition: none;
+  }
+}
+
+/* GEN-10.1 addendum — slim segmented quota bars.
+   The pool card and list-row quota strips use the segmented bar;
+   segments drop from 5px to 3px with tighter gaps so the quota
+   visual carries less weight. The 2px quota hairline under the
+   chat header is unchanged. */
+.hive-segbar {
+  gap: 2px;
+}
+.hive-seg {
+  height: 3px;
+  border-radius: var(--hdl-r-sm);
+}
+.wx-quota-strip {
+  margin-top: 2px;
+}
+.wx-quota-text {
+  font-size: 11px;
+}
+
+/* GEN-10.1 addendum 2/3 — compact list rows (Messages + Contacts).
+   Adam: the rows were "gede banget". Messages account rows lose the
+   duplicated quota (bar + repeated % text under the row — quota now
+   appears once, as the big remaining-% in the top line; the strip
+   keeps only status badge + reset date) and the redundant mode note
+   next to the provider badge; avatars drop from 46px (md) to 36px
+   (sm) in both lists; paddings tighten. The pool card shrinks a
+   step (padding 14→11px, big % 22→19px). Contacts account cards
+   tighten the same way: card padding/margin down, quota panel
+   gaps down, and the action bar drops from 48px to 34px buttons. */
+.wx-mobile .wx-mob-chat-row {
+  padding: 9px 14px;
+  gap: 10px;
+}
+.hive-pool-card {
+  margin: 10px 16px 0;
+  padding: 11px 12px;
+  border-radius: var(--hdl-r-md);
+}
+.hive-pool-pct {
+  font-size: 17px;
+}
+.wx-mobile .account-row {
+  margin: 8px 12px;
+  padding: 10px 12px;
+}
+.wx-mobile .quota-compact-main {
+  gap: 6px;
+}
+.wx-mobile .quota-compact-meta {
+  margin-top: 2px;
+}
+.wx-mobile .hive-acc-actions {
+  margin-top: 8px;
+  gap: 6px;
+}
+.wx-mobile .hive-acc-btn {
+  min-height: 34px;
+  font-size: 12px;
+  border-radius: var(--hdl-r-md);
+}
+
+/* GEN-10.3 — true WA/Telegram density for Messages + Contacts.
+   Adam, on the gen-10.1 previews: "Kurang kecil lagi" — the 10.1
+   step (46→36px avatars, 11→9px padding) was too timid because the
+   mobile Messages row still carried a THIRD line (the quota strip
+   with its own divider, +36px). The strip is now out of the mobile
+   markup (reset folds into line 2, see main.ts) and the remaining
+   two lines tighten to chat-list density: 36px avatar slot (was a
+   46px slot around the 36px hex), 7px vertical padding, name 15px,
+   snippet 13px, meta 11px. The pool card compresses to one short
+   strip and the Contacts account cards take the same step: the
+   quota well (head + bar row + meta row) folds tighter and the
+   card padding/gaps shrink. Chat, headers, settings, bottom nav
+   and the Me hub are untouched here. */
+/* --- Messages list --- */
+.wx-mobile .wx-mob-chat-list {
+  padding: 8px 14px 16px;
+  gap: 8px;
+}
+.wx-mobile .wx-mob-chat-row {
+  padding: 7px 12px;
+  gap: 9px;
+  border-radius: var(--hdl-r-md);
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-avatar,
+.wx-mobile .wx-mob-chat-row .wx-chat-avatar.hive-hex-slot {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-body {
+  gap: 2px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-name {
+  font-size: 15px;
+  line-height: 1.3;
+}
+.wx-mobile .wx-mob-chat-row .hive-row-pct {
+  font-size: 15px;
+  line-height: 1.3;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-time {
+  font-size: 11px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-preview {
+  font-size: 13px;
+  line-height: 1.35;
+  flex: 0 1 auto;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-reset {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--hive-subtle);
+  white-space: nowrap;
+  flex: none;
+}
+/* --- Pool card: one compact strip --- */
+.hive-pool-card {
+  margin: 8px 14px 0;
+  padding: 8px 12px;
+}
+.hive-pool-top {
+  margin-bottom: 6px;
+}
+.hive-pool-pct {
+  font-size: 17px;
+}
+.hive-pool-label {
+  font-size: 12px;
+}
+.hive-pool-counts {
+  font-size: 11px;
+}
+.hive-pool-card .hive-segbar {
+  gap: 2px;
+}
+.hive-pool-card .hive-seg {
+  height: 3px;
+}
+/* --- Contacts account cards: same density step --- */
+.wx-mobile .account-row {
+  margin: 7px 12px;
+  padding: 8px 11px;
+  gap: 4px;
+}
+.wx-mobile .quota-card-head {
+  margin-top: 6px;
+  padding: 7px 10px 0;
+  border-radius: var(--hdl-r-md) var(--hdl-r-md) 0 0;
+}
+.wx-mobile .quota-big-pct {
+  font-size: 17px;
+}
+.wx-mobile .account-row .quota-compact-main {
+  padding: 3px 10px 0;
+  gap: 7px;
+}
+.wx-mobile .account-row .quota-compact-meta {
+  padding: 1px 10px 7px;
+}
+.wx-mobile .quota-bar-track {
+  height: 5px;
+}
+.wx-mobile .account-row .cookie-expiry-line {
+  margin-top: 2px;
+  padding-top: 4px;
+}
+.wx-mobile .hive-acc-actions {
+  margin-top: 6px;
+}
+
+/* ---- gen12: share-into-Hive account picker (iOS bottom sheet) ---- */
+.hive-share-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: hive-fade-in var(--dur-base) var(--ease-out);
+}
+.hive-share-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 78vh;
+  overflow-y: auto;
+  background: var(--hive-surface, #1e2026);
+  color: var(--hive-ink, #f5f0e8);
+  border-radius: var(--hdl-r-lg) var(--hdl-r-lg) 0 0;
+  padding: 14px 14px calc(12px + var(--hive-safe-bottom));
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.35);
+  animation: hive-share-up var(--dur-base) var(--ease-out);
+}
+@keyframes hive-share-up {
+  from { transform: translateY(24px); opacity: 0.4; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.hive-share-title {
+  font-size: 17px;
+  font-weight: 700;
+  text-align: center;
+  padding: 2px 8px 4px;
+}
+.hive-share-preview {
+  font-size: 13px;
+  opacity: 0.65;
+  text-align: center;
+  padding: 0 12px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+.hive-share-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--hdl-r-md);
+  overflow: hidden;
+  background: var(--hive-well, rgba(255, 255, 255, 0.05));
+}
+.hive-share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hive-line, rgba(127, 127, 127, 0.14));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.hive-share-row:last-child {
+  border-bottom: none;
+}
+.hive-share-row:active {
+  background: rgba(245, 166, 35, 0.14);
+}
+.hive-share-avatar {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--hdl-r-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: #fff;
+  background: var(--idc, #8b887f);
+}
+.hive-share-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hive-share-name {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-share-sub {
+  font-size: 12px;
+  opacity: 0.6;
+}
+.hive-share-cancel {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px;
+  border: none;
+  border-radius: var(--hdl-r-md);
+  background: var(--hive-well, rgba(255, 255, 255, 0.07));
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+}
+.hive-share-cancel:active {
+  background: rgba(245, 166, 35, 0.14);
+}
+
+/* ============================================================
+   GEN-14 — Persona colour: chat follows the Muse's own colour.
+   Adam: "kalo gelembung chatnya mengikuti warna yang di muse
+   juga bisa ga?" The identity colour (--idc) is no longer only a
+   hash of the account uuid: for Muse accounts the identity probe
+   captures the active persona's own colour from muse.ai and the
+   backend persists it (AccountRecord.personaColor); the frontend
+   feeds it into the same --idc slots (rows, chips, stage), so
+   every identity-colour surface follows the persona. Accounts
+   without a captured colour keep the hash colour — no visual
+   change for them.
+   - Assistant messages get a soft persona tint (16% persona over
+     the theme surface): the OpenBot bleed, kept subtle so body
+     text (unchanged colour) stays fully readable in both themes.
+   - Sender names use --idc-ink, a contrast-safe variant computed
+     in TS (hue kept, lightness clamped per theme).
+   - The user's own bubbles stay Hive amber: the persona colour
+     belongs to the assistant side; the user's identity in Hive
+     is the amber brand.
+   - Header accents follow too: avatar ring + the healthy quota
+     hairline take the persona colour (low/used-up hairline states
+     keep their semantic copper/crimson).
+   ============================================================ */
+.hive-chat-tg .group-bubble.assistant,
+.wx-mobile .hive-chat-tg .group-bubble.assistant {
+  background-color: color-mix(in srgb, var(--idc, #8e8e93) 16%, var(--hive-surface, transparent));
+  border-radius: var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-lg) var(--hdl-r-sm);
+  padding: 9px 12px;
+}
+.hive-chat-tg .group-msg-name,
+.wx-mobile .hive-chat-tg .group-msg-name,
+.hive-team-msg .group-msg-name,
+.hive-chat-ios .group-msg-name {
+  color: var(--idc-ink, #d98e0b);
+}
+.hive-chat-tg .group-msg-avatar,
+.hive-chat-tg .group-msg-avatar-btn {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--idc, transparent) 45%, transparent);
+}
+.hive-chat-tg .hive-hdr2-avatar > img,
+.hive-chat-tg .hive-hdr2-avatar > .cue-direct-logo,
+.hive-chat-tg .hive-hdr2-avatar > .stage-logo-tile,
+.hive-chat-tg .hive-hdr2-avatar > .wx-chat-avatar {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--idc, transparent) 55%, transparent);
+}
+.hive-chat-tg .hive-quota-hairline:not(.st-low):not(.st-used_up) > i {
+  background: var(--idc, var(--hive-amber));
+}
+
+/* ============================================================
+   GEN-15 — Contacts "offside" fix. Adam's screenshot: the mobile
+   Contacts cards bleed off the right edge and the timezone chip
+   paints over the row-ops icons. Two min-content traps, both
+   reproduced in the preview harness at 360px:
+   1) .account-alias-row is a nowrap flex row whose pills
+      (.proxy-pill — the lightweight "Ringan" pill and the .tz-pill
+      timezone chip — plus the status badges) are all
+      flex-shrink: 0 (styles.css .proxy-pill / .quota-warning-badge).
+      Only the alias can shrink (floor 36px). When alias + proxy
+      icon + two pills (~152px) exceed the .account-meta column
+      (~110px @360 after the 36px avatar slot and the 94px
+      flex-shrink:0 .row-ops), the row has no overflow clip, so
+      the tz chip paints ~34px over the ⚡/edit/trash buttons.
+      Fix: let the alias row wrap — the pills drop to a second
+      line inside the meta column instead of painting over the
+      ops. Single-pill cards still fit on one line and are
+      unchanged; the tz chip also gains min-width: 0 so its
+      existing ellipsis can engage as a second line of defence.
+   2) .hive-acc-actions is grid-template-columns: 1fr 1fr 1fr,
+      i.e. minmax(auto, 1fr) tracks, and .wx-mobile .hive-acc-btn
+      is white-space: nowrap — so each track's minimum is the
+      full label's min-content ("Pengaturan akun" ≈ 143px). The
+      track minimums (~305px) exceed the card's inner width
+      (~250px @360), the grid lays its tracks out past the card's
+      right edge, and the third button paints to (or past) the
+      screen edge — the visible "card bleeds off-screen".
+      Fix: minmax(0, 1fr) tracks + min-width: 0 buttons + the
+      label may wrap to two centred lines instead of forcing the
+      track wide.
+   Same-class insurance: the section-head title gets the
+   flex/min-width: 0 treatment so a long provider name ellipsizes
+   instead of shoving the count/add buttons.
+   Density (gen-10.3) and identity/persona colours are untouched.
+   ============================================================ */
+.wx-mobile .account-alias-row {
+  flex-wrap: wrap;
+  row-gap: 3px;
+  overflow: hidden;
+}
+.wx-mobile .account-alias-row .tz-pill {
+  min-width: 0;
+}
+.wx-mobile .hive-acc-actions {
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 0.95fr) minmax(0, 1.25fr);
+}
+.wx-mobile .hive-acc-btn {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+  font-size: 12px;
+  gap: 5px;
+  padding: 4px 6px;
+}
+.wx-mobile .hive-acc-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.wx-mobile .hive-acc-btn > span {
+  min-width: 0;
+}
+.wx-mobile .qq-section-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ============================================================
+   GEN-16 — Muse-app widget token note + choice chips.
+   A Muse reply can carry the Muse app's own options-widget
+   token ([[hatch_widget:widget-<uuid>]]). The token holds only a
+   UUID — the labels never reach Hive — so the raw token is never
+   rendered: the bubble shows a slim note (.hive-widget-note) with
+   a "Tampilkan pilihan" button that re-asks for the options as a
+   plain numbered list, and such a list renders as tappable chips
+   (.hive-choice-chips) under the message. Both follow the chat
+   design language: identity/persona colour (--idc / --idc-ink,
+   gen-14) as the accent, amber as the fallback, pill shapes, the
+   same springy press feedback as the approval note. Settled chips
+   (the user already answered) stay visible but dimmed + disabled.
+   ============================================================ */
+.hive-widget-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: var(--hdl-r-md);
+  border: 1px dashed color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 45%, transparent);
+  background: color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 8%, transparent);
+  font-size: 12px;
+  line-height: 1.35;
+}
+/* GEN-27: label above a re-ask message Hive sent itself (widget
+   auto re-ask) — small, muted, right-aligned in the user column so
+   the message is never mistaken for one the user typed. */
+.hive-auto-note {
+  align-self: flex-end;
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.55;
+  margin: 0 2px 3px;
+  letter-spacing: 0.01em;
+}
+.hive-widget-note-badge {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--hdl-r-sm);
+  background: color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 22%, transparent);
+  color: var(--idc-ink, inherit);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-widget-note-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.hive-widget-note-btn {
+  flex: 0 0 auto;
+  border: none;
+  border-radius: var(--hdl-r-pill);
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 20%, transparent);
+  color: var(--idc-ink, inherit);
+  cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bee), background-color var(--dur-base) var(--ease-out);
+}
+.hive-widget-note-btn:active {
+  transform: scale(0.96);
+}
+.hive-choice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+.hive-choice-chip {
+  border: 1px solid color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 55%, transparent);
+  background: color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 12%, transparent);
+  color: var(--idc-ink, inherit);
+  border-radius: var(--hdl-r-pill);
+  padding: 7px 13px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bee), background-color var(--dur-base) var(--ease-out);
+}
+.hive-choice-chip:active {
+  transform: scale(0.96);
+}
+.hive-choice-chips.is-settled {
+  opacity: 0.45;
+}
+.hive-choice-chip:disabled {
+  cursor: default;
+}
+.hive-choice-chip:disabled:active {
+  transform: none;
+}
+
+/* ============================================================
+   GEN-17 — Approval decided in place (Direct chat).
+   The gen-10 slim note becomes a compact inline card: the same
+   summary + options the "Perlu kamu" room renders, decided via
+   resolve_direct_approval without leaving the chat. Deliberately
+   NOT the gen-9 sheet (24px radius, heavy shadow — the "giant
+   card" Adam rejected): 16px radius, 10-12px padding, no big
+   shadow. Identity colour (--idc, set on the stage root) tints
+   the border/background; the allow action keeps the proven
+   amber fill, deny is a quiet red ghost. After a decision the
+   card settles into a small non-interactive outcome pill.
+   ============================================================ */
+.hive-approval-inline {
+  margin-top: 8px;
+  padding: 10px 12px 12px;
+  border-radius: var(--hdl-r-lg);
+  border: 1px solid color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 42%, transparent);
+  background: color-mix(in srgb, var(--idc, var(--hive-amber, #f5a623)) 9%, transparent);
+  animation: hive-sheet-in var(--dur-slow) var(--ease-bee) both;
+}
+.hive-approval-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hive-approval-inline-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.hive-approval-inline-summary {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.hive-approval-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.hive-approval-btn {
+  border-radius: var(--hdl-r-pill);
+  padding: 8px 16px;
+  min-height: 38px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bee), opacity var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out);
+}
+.hive-approval-btn:active {
+  transform: scale(0.95);
+}
+.hive-approval-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.hive-approval-btn:disabled:active {
+  transform: none;
+}
+.hive-approval-btn.is-allow {
+  background: var(--hive-amber, #f5a623);
+  border: 1px solid transparent;
+  color: #1c1206;
+}
+.hive-approval-btn.is-deny {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, #ff453a 55%, transparent);
+  color: #ff453a;
+}
+.hive-approval-settled {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 11px 5px 8px;
+  border-radius: var(--hdl-r-pill);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.hive-approval-settled-mark {
+  font-size: 11px;
+  font-weight: 700;
+}
+.hive-approval-settled.is-allow {
+  color: #34c759;
+  background: color-mix(in srgb, #34c759 13%, transparent);
+}
+.hive-approval-settled.is-deny {
+  color: #ff453a;
+  background: color-mix(in srgb, #ff453a 11%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hive-approval-inline {
+    animation: none;
+  }
+  .hive-approval-btn {
+    transition: none;
+  }
+}
+
+/* GEN-20 (FIX 4): the gen-19 web-history banner styles were removed
+   together with the banner itself — imported web topics open as
+   plain chats now. */
+
+/* ============================================================
+   GEN-20 (FIX 2) — quick menus must never outgrow the viewport.
+   The mobile "+" menu grows by one row per provider plus the
+   Hive tools; with all providers enabled it is taller than
+   small viewports and its bottom rows slid UNDER the floating
+   bottom-nav capsule, unreachable ("offside kebawah"). The
+   shared cause: .mobile-quick-menu (and the desktop
+   .wx-plus-menu, same component family) had no max-height and
+   no internal scrolling. Clamp both: the mobile menu keeps a
+   safe margin above the bottom nav capsule (nav is ~62px tall,
+   offset ~10px + safe-area from the bottom; menu top sits just
+   under the ~56px header), the desktop menu keeps a plain
+   viewport margin. Audited siblings that already clamp and
+   were left alone: .inline-modal (overflow-y auto),
+   .direct-topics-popover (max-height 320px + overflow).
+   ============================================================ */
+.wx-mobile .mobile-quick-menu {
+  max-height: calc(100vh - 176px);
+  max-height: calc(100dvh - 176px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.wx-plus-menu {
+  max-height: calc(100vh - 140px);
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ============================================================
+   GEN-21 — OpenBot visual language, cloned into Hive.
+   Source: the OpenBot 1.4.15 UI audit (~/workspace/openbot/
+   UI_AUDIT.md). What this block does:
+   - Inter (OpenBot's UI font, subset from its own APK font
+     files) becomes the UI + display font; JetBrains Mono stays
+     for numbers. Outfit / Plus Jakarta Sans leave the stacks.
+   - OpenBot's 12-role theme palette is adopted as a NAMED
+     token layer (--ob-*) mapped onto Hive's existing values:
+     the roles are OpenBot's, the colours stay Hive's (amber
+     #F5A623 accent kept — OpenBot's violet is NOT taken).
+   - OpenBot's per-surface radius system (card / grouped /
+     modal / pill / bubble / media are different radii, not
+     one number) is applied to Hive's main surfaces.
+   - The account identity colour bleeds into the chat
+     backdrop (top glow + slowly drifting dot field), the way
+     OpenBot's agent colour bleeds into its chat background.
+   - Plush-blob avatar + pool strip + usage breakdown styles.
+   ============================================================ */
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-800.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* OpenBot 12-role palette (APP_THEME_PALETTE_COLORS), Hive values */
+  --ob-canvas: var(--hive-canvas);
+  --ob-frame: var(--hive-well);
+  --ob-sidebar: var(--hive-surface);
+  --ob-surface: var(--hive-surface);
+  --ob-text: var(--hive-ink);
+  --ob-text-muted: var(--hive-muted);
+  --ob-border: var(--hive-line);
+  --ob-accent: var(--hive-amber);
+  --ob-accent-foreground: #1c1206;
+  --ob-success: #4caf7d;
+  --ob-warning: var(--hive-copper);
+  --ob-danger: var(--hive-crimson);
+  /* OpenBot radius system: one radius per surface kind */
+  --ob-radius-xs: 8px;
+  --ob-radius-sm: 12px;
+  --ob-radius-md: 16px;
+  --ob-radius-lg: 24px;
+  --ob-radius-xl: 24px;
+  --ob-radius-card: 16px;
+  --ob-radius-grouped: 16px;
+  --ob-radius-modal: 24px;
+  --ob-radius-pill: 999px;
+  --ob-radius-bubble: 16px;
+  --ob-radius-media: 16px;
+  /* OpenBot spacing rhythm */
+  --ob-space-1: 4px;
+  --ob-space-2: 8px;
+  --ob-space-3: 12px;
+  --ob-space-4: 16px;
+  --ob-space-6: 24px;
+  --ob-space-8: 32px;
+  /* OpenBot control heights */
+  --ob-control-sm: 30px;
+  --ob-control-md: 38px;
+  --ob-control-lg: 46px;
+}
+
+/* Chat surfaces speak Inter too (gen-10 layer forced an SF stack). */
+.hive-chat-tg {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+}
+
+/* Radii per surface kind, applied over the existing surfaces. */
+.hive-pool-card {
+  border-radius: var(--ob-radius-card);
+}
+.me-section {
+  border-radius: var(--ob-radius-grouped);
+}
+.modal-card {
+  border-radius: var(--ob-radius-modal);
+}
+.hive-chat-tg .group-bubble.user {
+  border-radius: var(--ob-radius-bubble) var(--ob-radius-bubble) var(--hdl-r-sm)
+    var(--ob-radius-bubble);
+}
+.hive-chat-tg .group-msg img,
+.hive-chat-tg .group-msg video {
+  border-radius: var(--ob-radius-media);
+}
+
+/* Chat backdrop: the account colour bleeds in as a soft glow at
+   the top of the message field. GEN-23 (audit S4): the dot layer
+   and the 38s drift are GONE — the glow alone remains, static. */
+.hive-chat-tg .group-messages {
+  background-image: radial-gradient(
+    125% 44% at 50% -8%,
+    color-mix(in srgb, var(--idc, #f5a623) 13%, transparent),
+    transparent 62%
+  );
+  background-size: 100% 100%;
+}
+
+/* Plush-blob avatars (gen-21 TS generator: hiveBlobAvatarSvg). */
+.hive-hex-face .hive-blob-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.avatar.hive-blob-avatar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  overflow: visible;
+}
+.avatar.hive-blob-avatar .hive-blob-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* direct-stage tile variant (header, message avatars, hero) */
+.stage-logo-tile.hive-blob-avatar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+.stage-logo-tile.hive-blob-avatar .hive-blob-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.hive-chat-tg .hive-hdr2-avatar > .stage-logo-tile.hive-blob-avatar {
+  box-shadow: none;
+}
+/* chat-shell header/message avatar variant */
+.cue-direct-logo.hive-blob-avatar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+.cue-direct-logo.hive-blob-avatar .hive-blob-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.hive-chat-tg .hive-hdr2-avatar > .cue-direct-logo.hive-blob-avatar {
+  box-shadow: none;
+}
+
+/* Pool card: per-account colour strip (chart-series pattern). */
+.hive-pool-strip {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+  margin-top: 7px;
+}
+.hive-pool-seg {
+  border-radius: var(--hdl-r-sm);
+  min-width: 4px;
+  opacity: 0.92;
+}
+
+/* Per-account usage breakdown (account settings modal). */
+.hive-usage-box {
+  margin: 12px 0 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--hive-line);
+  border-radius: var(--ob-radius-card);
+  background: var(--hive-well);
+}
+.hive-usage-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hive-ink);
+}
+.hive-usage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+.hive-usage-label {
+  flex: none;
+  width: 92px;
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-usage-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--hdl-r-sm);
+  background: rgba(128, 124, 115, 0.22);
+  overflow: hidden;
+}
+.hive-usage-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--hdl-r-sm);
+}
+.hive-usage-val {
+  flex: none;
+  min-width: 46px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hive-ink);
+}
+.hive-usage-note {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hive-subtle);
+}
+
+/* =====================================================================
+   GEN-22 — quota dashboard rebuilt as charts (user: the stat-card
+   grid + wide table were "sulit dipahami"). One column, phone-first:
+   pool aggregate on top (big average-remaining % + per-account
+   segment bar), then one row per account — identity-colour ring with
+   the remaining % inside, used/remaining line, plan/extra bars from
+   quotaDetail, the platform's own value strings, and ONE compact
+   status line (login pill + cookie + reset). No tables, no card
+   grid, nothing wider than the modal.
+   ===================================================================== */
+.hive-dash-pool {
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--hive-line);
+  border-radius: var(--ob-radius-card);
+  background: var(--hive-well);
+}
+.hive-dash-pool-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hive-dash-pool-num {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--hive-amber);
+}
+.hive-dash-pool-label {
+  font-size: 13px;
+  color: var(--hive-muted);
+}
+.hive-dash-pool-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-top: 10px;
+  border-radius: var(--hdl-r-sm);
+  overflow: hidden;
+  background: rgba(128, 124, 115, 0.18);
+}
+.hive-dash-pool-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--hdl-r-sm);
+  min-width: 3px;
+}
+.hive-dash-list {
+  display: flex;
+  flex-direction: column;
+}
+.hive-dash-acc {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--hive-line);
+  min-width: 0;
+}
+.hive-dash-acc:last-child {
+  border-bottom: none;
+}
+.hive-dash-ringwrap {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+.hive-dash-ring {
+  width: 56px;
+  height: 56px;
+  display: block;
+}
+.hive-dash-ring-track {
+  fill: none;
+  stroke: rgba(128, 124, 115, 0.25);
+  stroke-width: 5;
+}
+.hive-dash-ring-arc {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+.hive-dash-ring-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hive-ink);
+}
+.hive-dash-main {
+  flex: 1;
+  min-width: 0;
+}
+.hive-dash-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hive-dash-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--hive-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-dash-pct-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--hive-muted);
+}
+.hive-dash-pct-line b {
+  color: var(--hive-ink);
+  font-weight: 700;
+}
+.hive-dash-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.hive-dash-bar-label {
+  flex: none;
+  width: 76px;
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-dash-bar-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--hdl-r-sm);
+  background: rgba(128, 124, 115, 0.22);
+  overflow: hidden;
+  min-width: 0;
+}
+.hive-dash-bar-track > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--hdl-r-sm);
+}
+.hive-dash-bar-val {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hive-ink);
+}
+.hive-dash-values {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-dash-status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+.hive-dash-reset {
+  font-size: 12px;
+  color: var(--hive-subtle);
+}
+.hive-dash-ops {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hive-dash-note {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hive-subtle);
+}
+
+/* =====================================================================
+   GEN-23 — the design-audit fix pass (DESIGN_AUDIT_GEN22.md, 11/20).
+   All 20 items of the audit's prioritised list land here or in the
+   main.ts markup edits of the same gen. What lives in this block:
+   K1 surface repaint + dashboard-as-page + account sheet, K2 dash
+   controls, K3/K4 row & card density companions, K5/Tampilan, T1
+   token tokens, T2 amber budget companions, B1/B2/B3 blockers,
+   S1/S3/S5/S6 companions, T5 group popover.
+   ===================================================================== */
+
+/* ---- T1: the locked scales (applied across hive.css by the gen-23
+   consolidation pass; declared here as the reference tokens) ---- */
+:root {
+  --hive-type-scale: 11px 12px 13px 15px 17px 22px;
+  --hive-radius-scale: 8px 12px 16px 24px;
+  --hive-motion-scale: 120ms 200ms 280ms;
+}
+
+/* ---- B3: light-theme amber ink. --hive-amber-strong (#d98e0b) is
+   the text-amber in light theme and measured ~2.9:1; #8f6200 keeps
+   the hue family and clears 4.5:1 on the light canvas/surface.
+   Dark theme is untouched (amber there measures 9.16:1). ---- */
+:root:not([data-theme="dark"]) {
+  --hive-amber-strong: #8f6200;
+}
+:root:not([data-theme="dark"]) .hive-me-back {
+  color: var(--hive-amber-strong);
+}
+:root:not([data-theme="dark"]) .hive-dash-pool-num {
+  color: var(--hive-amber-strong);
+}
+
+/* ---- K1: repaint the inherited desktop surfaces onto the Hive
+   ladder. Dark .modal-card was slate navy #182030 and its inputs
+   #101624 — neither exists in the Hive ladder. ---- */
+:root[data-theme="dark"] .modal-card {
+  background: var(--hive-surface);
+  border-color: var(--hive-line);
+}
+:root[data-theme="dark"] .modal-input,
+:root[data-theme="dark"] .update-notes {
+  background: var(--hive-canvas);
+}
+:root[data-theme="dark"] .modal-input:focus {
+  background: var(--hive-canvas);
+}
+
+/* ---- K1/K2: the dashboard is a full mobile page, not a modal ---- */
+.wx-mobile .hive-dash-overlay {
+  padding: 0;
+}
+.wx-mobile .hive-dash-overlay .dashboard-modal-card {
+  width: 100%;
+  min-height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.hive-dash-refresh {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--hdl-r-md);
+  border: 1px solid var(--hive-line);
+  background: var(--hive-elevated);
+  color: var(--hive-ink);
+  cursor: pointer;
+}
+.hive-dash-refresh svg {
+  width: 18px;
+  height: 18px;
+}
+.hive-dash-refresh:disabled {
+  opacity: 0.5;
+}
+.hive-dash-refresh:active {
+  transform: scale(0.94);
+}
+.hive-dash-select {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* ---- K1: the account modal is a bottom sheet on mobile ---- */
+.wx-mobile .inline-modal:has(> .hive-sheet-card) {
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+}
+.wx-mobile .hive-sheet-card {
+  margin-top: auto;
+  width: 100%;
+  border-radius: var(--hdl-r-xl) var(--hdl-r-xl) 0 0;
+  border-bottom: none;
+  animation: hive-sheet-up var(--dur-slow) var(--ease-out);
+}
+@keyframes hive-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-mobile .hive-sheet-card {
+    animation: none;
+  }
+}
+
+/* ---- T6 companion: expandable detail under a short hint ---- */
+.hive-hint-details {
+  margin-top: 2px;
+}
+.hive-hint-details summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hive-amber-strong, #d98e0b);
+  cursor: pointer;
+  padding: 6px 0;
+  list-style: none;
+}
+:root[data-theme="dark"] .hive-hint-details summary {
+  color: var(--hive-amber);
+}
+
+/* ---- K3: Messages rows — the snippet owns line 2; mode is a quiet
+   tag on the title line; the healthy % is ink, not amber (T2) ---- */
+.hive-row-mode {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--hive-subtle);
+  flex: none;
+}
+/* specificity must beat :root[data-theme="dark"] .st-healthy
+   (0,3,0) earlier in this file — hence the shell-class prefix */
+.wx-mobile .hive-row-pct.st-healthy,
+.wx-desktop .hive-row-pct.st-healthy {
+  color: var(--hive-ink);
+}
+
+/* ---- T2: pool counts are neutral; only the pool figure may be
+   amber (and it is ink by design — the counts now match it) ---- */
+/* specificity must beat :root[data-theme="dark"] .hive-pool-healthy
+   (0,3,0) earlier in this file */
+.wx-mobile .hive-pool-counts .hive-pool-healthy,
+.wx-desktop .hive-pool-counts .hive-pool-healthy {
+  color: inherit;
+}
+
+/* ---- K4: Contacts flatten — the provider section is a plain group
+   (no card), the account row is the only card; the quota well is
+   replaced by one compact line ---- */
+.wx-mobile .qq-section {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.wx-mobile .qq-section-body {
+  background: transparent;
+  border-top: none;
+  padding: 4px 0 0;
+  gap: 8px;
+}
+.wx-mobile .account-row {
+  background: var(--hive-surface);
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-lg);
+}
+.hive-acc-quota {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--hdl-r-md);
+  background: var(--hive-well);
+}
+.hive-acc-quota-pct {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  flex: none;
+}
+.hive-acc-quota-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hive-acc-quota-label {
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hive-acc-quota .mini-quota-track {
+  /* the base track is a fixed 42px desktop-panel bar; here it
+     stretches across the label column, and the fill must be a
+     block or it collapses to 0 height as an inline span */
+  width: 100%;
+  min-width: 0;
+  height: 4px;
+}
+.hive-acc-quota .mini-quota-fill {
+  display: block;
+}
+.hive-acc-quota-reset,
+.hive-acc-quota-extra {
+  font-size: 11px;
+  color: var(--hive-muted);
+  flex: none;
+  white-space: nowrap;
+}
+
+/* ---- B2: main-door touch targets ≥44px on mobile ---- */
+.wx-mobile .mobile-ny-btn,
+.wx-mobile .mobile-plus-btn {
+  width: 44px;
+  height: 44px;
+}
+.wx-mobile .action-icon-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+}
+.wx-mobile .hive-acc-btn {
+  min-height: 44px;
+}
+.hive-me-back {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px 0 0;
+}
+.wx-mobile .hive-tool-chip,
+.wx-mobile .wx-tool-chip {
+  min-height: 44px;
+}
+
+/* ---- B1: scroll content always clears the floating nav capsule
+   (capsule height + 16px, per the audit's own quick-win) ---- */
+.wx-mobile .me-scroll-content {
+  padding-bottom: calc(var(--hive-safe-bottom) + 112px);
+}
+.wx-mobile .qq-group-list {
+  padding-bottom: calc(var(--hive-safe-bottom) + 112px);
+}
+
+/* ---- K5: Me sub-page titles sit left, next to the back chevron
+   (the header is space-between; without this the title is pushed
+   to the right edge) ---- */
+.hive-me-back + .mobile-im-title {
+  margin-right: auto;
+}
+
+/* ---- K5/S5: Tampilan — one zoom control (the slider), language
+   select gets its own full-width line, rows share one icon
+   language (line icons; the theme row's filled indigo tile is
+   retired on this page), zoom glyph is "Aa", not a search icon ---- */
+.hive-lang-row {
+  flex-wrap: wrap;
+}
+.hive-lang-row .hive-lang-select {
+  flex: 1 1 100%;
+  max-width: 100%;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+}
+#theme-toggle-btn .me-cell-icon {
+  background: transparent;
+  color: var(--hive-muted);
+}
+.hive-aa-icon {
+  font-size: 15px;
+  font-weight: 700;
+  font-style: normal;
+  letter-spacing: -0.02em;
+}
+
+/* ---- T2: copy is a quiet icon now (markup changed in main.ts) ---- */
+.hive-chat-tg .hive-msg-copy {
+  color: var(--hive-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  min-width: 28px;
+  min-height: 28px;
+}
+.hive-chat-tg .hive-msg-copy:active {
+  color: var(--hive-amber);
+}
+
+/* ---- T5: group composer — member picker lives in the composer
+   row; the popover opens above it; modes live in the tools
+   drawer ---- */
+.hive-target-btn {
+  width: auto;
+  max-width: 30%;
+  gap: 3px;
+  padding: 0 8px;
+  border-radius: var(--hdl-r-pill);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  align-self: center;
+  height: 40px;
+}
+.hive-target-btn .hive-target-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hive-target-btn.active {
+  color: var(--hive-amber-strong, #d98e0b);
+  background: color-mix(in srgb, var(--hive-amber, #f5a623) 12%, transparent);
+}
+:root[data-theme="dark"] .hive-target-btn.active {
+  color: var(--hive-amber);
+}
+.hive-target-popover {
+  position: static;
+  width: 100%;
+  max-height: 38dvh;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+.hive-drawer-modes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 2px;
+}
+.hive-drawer-hops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- S3: share sheet avatar wrapper — the hex avatar brings its
+   own face; the old pastel initial circle is retired ---- */
+.hive-share-avatar {
+  background: transparent;
+  border-radius: 0;
+  width: 38px;
+  height: 38px;
+}
+
+/* ---- S6: provider logos in the + menu are one tile system ---- */
+.mobile-quick-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--hdl-r-sm);
+  background: var(--hive-elevated);
+  object-fit: contain;
+  padding: 4px;
+  box-sizing: border-box;
+}
+span.mobile-quick-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hive-ink);
+}
+
+/* =====================================================================
+   GEN-24 — HDL 1.2 LOCKED TOKEN BLOCK + NEW SHELL (Blueprint §3/§5)
+   The HDL token set is a CLOSED system (Blueprint §3): components
+   built from gen-24 on may only use these --hdl-* tokens. Values are
+   the blueprint's §3.1 ladder (dark is the reference; light is the
+   same language on warm paper). Older surfaces keep their --hive-*
+   tokens until their own migration gen moves them.
+   ===================================================================== */
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/Fraunces-VF.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --hdl-canvas: #121317;
+  --hdl-stage: #0e0f12;
+  --hdl-surface: #1e2026;
+  --hdl-elevated: #262832;
+  --hdl-well: #17181c;
+  --hdl-bar: #1a1b21;
+  --hdl-input: #23252e;
+  --hdl-line: rgba(255, 255, 255, 0.1);
+  --hdl-text: #f2f1ec;
+  --hdl-sub: #aba9a1;
+  --hdl-muted: #8b887f;
+  --hdl-amber: #f5a623;
+  --hdl-amber-strong: #f5a623;
+  --hdl-amber-ink: #1a1405;
+  --hdl-ok: #4cc38a;
+  --hdl-warn: #e5a13c;
+  --hdl-bad: #e5484d;
+  --hdl-glass: rgba(30, 32, 38, 0.72);
+  --hdl-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 14px rgba(0, 0, 0, 0.1);
+  --hdl-shadow-float: 0 4px 16px rgba(0, 0, 0, 0.28), 0 12px 32px rgba(0, 0, 0, 0.18);
+  --hdl-shadow-sheet: 0 -8px 32px rgba(0, 0, 0, 0.32);
+  --hdl-spec: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --hdl-r-sm: 8px;
+  --hdl-r-md: 12px;
+  --hdl-r-lg: 16px;
+  --hdl-r-xl: 24px;
+  --hdl-r-pill: 999px;
+  --hdl-ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+  --hdl-spring: cubic-bezier(0.28, 0.9, 0.32, 1.18);
+  --hdl-font-display: "Fraunces", Georgia, serif;
+}
+:root:not([data-theme="dark"]) {
+  --hdl-canvas: #faf7f2;
+  --hdl-stage: #f3efe7;
+  --hdl-surface: #ffffff;
+  --hdl-elevated: #ffffff;
+  --hdl-well: #f0ebe1;
+  --hdl-bar: #ffffff;
+  --hdl-input: #f0ebe1;
+  --hdl-line: rgba(0, 0, 0, 0.09);
+  --hdl-text: #1c1a16;
+  --hdl-sub: #5f5b52;
+  --hdl-muted: #6e6a60;
+  --hdl-amber-strong: #8f6200;
+  --hdl-glass: rgba(255, 255, 255, 0.78);
+  --hdl-shadow-card: 0 1px 2px rgba(60, 45, 10, 0.1), 0 4px 14px rgba(60, 45, 10, 0.06);
+  --hdl-shadow-float: 0 4px 16px rgba(60, 45, 10, 0.14), 0 12px 32px rgba(60, 45, 10, 0.1);
+  --hdl-shadow-sheet: 0 -8px 32px rgba(60, 45, 10, 0.16);
+  --hdl-spec: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* ---------- Shell chrome: wordmark, large titles, nav, + button ---------- */
+.hive-brand-title > span {
+  font-family: var(--hdl-font-display);
+  font-optical-sizing: auto;
+  font-size: 20px;
+  font-weight: 600;
+}
+.hive-titlewrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 16px 4px;
+}
+.hive-titlewrap-me {
+  padding-top: 16px;
+}
+.hive-title-lg {
+  font-family: var(--hdl-font-display);
+  font-optical-sizing: auto;
+  font-size: 30px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  margin: 0;
+  color: var(--hdl-text);
+}
+.hive-title-count {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hdl-muted);
+}
+/* HDL 1.1 liquid glass, one recipe (surface 72% + blur 18 + specular
+   edge + float shadow) — replaces the gen-3 white-glass dock. */
+.wx-mobile .mobile-bottom-nav {
+  border-radius: var(--hdl-r-xl);
+  background: var(--hdl-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--hdl-line);
+  box-shadow: var(--hdl-spec), var(--hdl-shadow-float);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav {
+  background: var(--hdl-glass);
+  border-color: var(--hdl-line);
+  box-shadow: var(--hdl-spec), var(--hdl-shadow-float);
+}
+.wx-mobile .mobile-bottom-nav::before {
+  display: none;
+}
+.wx-mobile .mobile-nav-item {
+  border-radius: var(--hdl-r-lg);
+}
+.wx-mobile .mobile-nav-item.active,
+:root[data-theme="dark"] .wx-mobile .mobile-nav-item.active {
+  background: rgba(245, 166, 35, 0.12);
+  box-shadow: none;
+  color: var(--hdl-amber);
+}
+:root:not([data-theme="dark"]) .wx-mobile .mobile-nav-item.active {
+  background: rgba(245, 166, 35, 0.14);
+  box-shadow: none;
+  color: var(--hdl-amber-strong);
+}
+.wx-mobile .mobile-nav-item.active::before {
+  display: none;
+}
+.wx-mobile .mobile-nav-item:active {
+  transform: scale(0.96);
+}
+.wx-mobile .hive-plus-btn {
+  background: var(--hdl-amber);
+  color: var(--hdl-amber-ink);
+  border-radius: var(--hdl-r-pill);
+  box-shadow: var(--hdl-shadow-card);
+}
+.wx-mobile .hive-plus-btn:active {
+  transform: scale(0.94);
+}
+/* Tab change is a pure 200ms crossfade now (Blueprint §3.3) — the
+   directional travel from the old keyframes is zeroed out. */
+.wx-mobile .mobile-im-body.hive-from-right,
+.wx-mobile .mobile-im-body.hive-from-left {
+  --hive-view-shift: 0px;
+}
+
+/* ---------- K1 Kisi Sarang: corner cluster only, always clipped + faded ---------- */
+.hive-comb {
+  position: absolute;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22205%22%20height%3D%22150%22%20viewBox%3D%220%200%20205%20150%22%20fill%3D%22none%22%3E%3Cpolygon%20points%3D%2225.5%2C2.0%2015.8%2C18.9%20-3.7%2C18.9%20-13.5%2C2.0%20-3.8%2C-14.9%2015.8%2C-14.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2225.5%2C38.4%2015.8%2C55.3%20-3.7%2C55.3%20-13.5%2C38.4%20-3.8%2C21.5%2015.8%2C21.5%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2225.5%2C74.7%2015.8%2C91.6%20-3.7%2C91.6%20-13.5%2C74.7%20-3.8%2C57.9%2015.8%2C57.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2225.5%2C111.1%2015.8%2C128.0%20-3.7%2C128.0%20-13.5%2C111.1%20-3.8%2C94.2%2015.8%2C94.2%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%20fill%3D%22rgba%28245%2C166%2C35%2C.07%29%22%2F%3E%3Cpolygon%20points%3D%2257.0%2C20.2%2047.2%2C37.1%2027.8%2C37.1%2018.0%2C20.2%2027.7%2C3.3%2047.2%2C3.3%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2257.0%2C56.6%2047.2%2C73.4%2027.8%2C73.4%2018.0%2C56.6%2027.7%2C39.7%2047.2%2C39.7%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2257.0%2C92.9%2047.2%2C109.8%2027.8%2C109.8%2018.0%2C92.9%2027.7%2C76.0%2047.2%2C76.0%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2257.0%2C129.3%2047.2%2C146.2%2027.8%2C146.2%2018.0%2C129.3%2027.7%2C112.4%2047.2%2C112.4%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2288.5%2C2.0%2078.8%2C18.9%2059.2%2C18.9%2049.5%2C2.0%2059.2%2C-14.9%2078.8%2C-14.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2288.5%2C38.4%2078.8%2C55.3%2059.2%2C55.3%2049.5%2C38.4%2059.2%2C21.5%2078.8%2C21.5%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%2288.5%2C74.7%2078.8%2C91.6%2059.2%2C91.6%2049.5%2C74.7%2059.2%2C57.9%2078.8%2C57.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%20fill%3D%22rgba%28245%2C166%2C35%2C.07%29%22%2F%3E%3Cpolygon%20points%3D%2288.5%2C111.1%2078.8%2C128.0%2059.2%2C128.0%2049.5%2C111.1%2059.2%2C94.2%2078.8%2C94.2%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22120.0%2C20.2%20110.2%2C37.1%2090.8%2C37.1%2081.0%2C20.2%2090.7%2C3.3%20110.2%2C3.3%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22120.0%2C56.6%20110.2%2C73.4%2090.8%2C73.4%2081.0%2C56.6%2090.7%2C39.7%20110.2%2C39.7%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22120.0%2C92.9%20110.2%2C109.8%2090.8%2C109.8%2081.0%2C92.9%2090.7%2C76.0%20110.2%2C76.0%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22120.0%2C129.3%20110.2%2C146.2%2090.8%2C146.2%2081.0%2C129.3%2090.7%2C112.4%20110.2%2C112.4%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22151.5%2C2.0%20141.8%2C18.9%20122.2%2C18.9%20112.5%2C2.0%20122.2%2C-14.9%20141.8%2C-14.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%20fill%3D%22rgba%28245%2C166%2C35%2C.07%29%22%2F%3E%3Cpolygon%20points%3D%22151.5%2C38.4%20141.8%2C55.3%20122.2%2C55.3%20112.5%2C38.4%20122.2%2C21.5%20141.8%2C21.5%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22151.5%2C74.7%20141.8%2C91.6%20122.2%2C91.6%20112.5%2C74.7%20122.2%2C57.9%20141.8%2C57.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22151.5%2C111.1%20141.8%2C128.0%20122.2%2C128.0%20112.5%2C111.1%20122.2%2C94.2%20141.8%2C94.2%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22183.0%2C20.2%20173.2%2C37.1%20153.8%2C37.1%20144.0%2C20.2%20153.8%2C3.3%20173.2%2C3.3%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22183.0%2C56.6%20173.2%2C73.4%20153.8%2C73.4%20144.0%2C56.6%20153.8%2C39.7%20173.2%2C39.7%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22183.0%2C92.9%20173.2%2C109.8%20153.8%2C109.8%20144.0%2C92.9%20153.8%2C76.0%20173.2%2C76.0%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22183.0%2C129.3%20173.2%2C146.2%20153.8%2C146.2%20144.0%2C129.3%20153.8%2C112.4%20173.2%2C112.4%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22214.5%2C2.0%20204.8%2C18.9%20185.2%2C18.9%20175.5%2C2.0%20185.2%2C-14.9%20204.8%2C-14.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22214.5%2C38.4%20204.8%2C55.3%20185.2%2C55.3%20175.5%2C38.4%20185.2%2C21.5%20204.8%2C21.5%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22214.5%2C74.7%20204.8%2C91.6%20185.2%2C91.6%20175.5%2C74.7%20185.2%2C57.9%20204.8%2C57.9%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3Cpolygon%20points%3D%22214.5%2C111.1%20204.8%2C128.0%20185.2%2C128.0%20175.5%2C111.1%20185.2%2C94.2%20204.8%2C94.2%22%20stroke%3D%22rgba%28245%2C166%2C35%2C.17%29%22%20stroke-width%3D%221.2%22%2F%3E%3C%2Fsvg%3E");
+  background-repeat: no-repeat;
+  background-size: cover;
+  pointer-events: none;
+}
+.hive-comb-strip {
+  top: 0;
+  right: 0;
+  width: 190px;
+  height: 140px;
+  background-position: top right;
+  -webkit-mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+  mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+}
+.hive-comb-profile {
+  top: 0;
+  right: 0;
+  width: 150px;
+  height: 110px;
+  background-position: top right;
+  -webkit-mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+  mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+}
+.hive-comb-ground {
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 300px;
+  height: 150px;
+  background-position: top center;
+  -webkit-mask-image: radial-gradient(90% 90% at 50% 0%, #000 20%, transparent 70%);
+  mask-image: radial-gradient(90% 90% at 50% 0%, #000 20%, transparent 70%);
+}
+
+/* ---------- Obrolan strip (pool ring + segments + legend) ---------- */
+.hive-strip {
+  position: relative;
+  overflow: hidden;
+  margin: 12px 16px 2px;
+  padding: 14px 16px 12px;
+  border-radius: var(--hdl-r-lg);
+  background: var(--hdl-surface);
+  box-shadow: var(--hdl-shadow-card);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hive-strip:active {
+  background: var(--hdl-elevated);
+}
+/* K3 Momen Madu — lit only while the pool is healthy (markup-side). */
+.hive-honeyglow {
+  position: absolute;
+  width: 170px;
+  height: 170px;
+  left: -14px;
+  top: 50%;
+  transform: translateY(-54%);
+  border-radius: var(--hdl-r-pill);
+  background: radial-gradient(circle, rgba(245, 166, 35, 0.24) 0%, rgba(245, 166, 35, 0.1) 45%, transparent 68%);
+  pointer-events: none;
+}
+.hive-strip-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.hive-strip-ring {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex: none;
+}
+.hive-strip-ring svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+.hive-strip-ring span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hdl-text);
+}
+.hive-ring-track {
+  fill: none;
+  stroke: var(--hdl-elevated);
+  stroke-width: 5;
+}
+:root:not([data-theme="dark"]) .hive-ring-track {
+  stroke: var(--hdl-well);
+}
+.hive-ring-arc {
+  fill: none;
+  stroke: var(--hdl-amber);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.hive-strip-t1 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--hdl-text);
+}
+.hive-strip-t2 {
+  font-size: 12px;
+  color: var(--hdl-sub);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.hive-strip-chev {
+  margin-left: auto;
+  flex: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--hdl-muted);
+}
+.hive-strip-segs {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  margin-top: 12px;
+  height: 6px;
+}
+.hive-strip-segs .hive-pool-seg {
+  display: block;
+  border-radius: var(--hdl-r-sm);
+}
+.hive-strip-legend {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--hdl-muted);
+}
+.hive-strip-legend b {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--hdl-sub);
+}
+
+/* ---------- Perlu kamu row (second door into the room) ---------- */
+.hive-need-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% - 32px);
+  margin: 10px 16px 0;
+  padding: 11px 14px;
+  border: none;
+  border-radius: var(--hdl-r-lg);
+  background: rgba(245, 166, 35, 0.1);
+  background: color-mix(in srgb, var(--hdl-amber) 9%, var(--hdl-surface));
+  box-shadow: var(--hdl-shadow-card);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--hdl-sub);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hive-need-row:active {
+  transform: scale(0.99);
+}
+.hive-need-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--hdl-r-pill);
+  background: var(--hdl-amber);
+  flex: none;
+}
+.hive-need-text {
+  flex: 1;
+  min-width: 0;
+}
+.hive-need-text b {
+  color: var(--hdl-text);
+  font-weight: 600;
+}
+.hive-need-chev {
+  flex: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--hdl-muted);
+}
+
+/* ---------- K4 Para Lebah: faces + the lightweight motion budget ----------
+   Motion = transform/opacity ONLY. The bob runs on brand-surface
+   bees (.hive-motion) and is paused by the IntersectionObserver
+   (.hive-motion-off), by page visibility (body.hive-doc-hidden), and
+   entirely under prefers-reduced-motion. Blink applies to the
+   standalone neutral/waiting bees; the sleeping "z" drifts gently.
+   Dense surfaces (hex faces in lists/chat) never animate. */
+.hive-bee-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hive-brand-bee {
+  position: relative;
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin: 2px auto 10px;
+}
+@keyframes hive-bee-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(-3px); }
+}
+.hive-bee-svg.hive-motion {
+  animation: hive-bee-bob 2.6s var(--ease-inout) infinite alternate;
+  will-change: transform;
+}
+/* GEN-24.1 (audit F1): the pause must reach the CHILD animations
+   (blink on .bee-eyes, drift on .bee-z) — animation-play-state does
+   not inherit, so pausing the SVG alone left the faces animating.
+   The doc-hidden selectors cover every bee in the document,
+   including hex faces rendered without .hive-motion on dense
+   surfaces, which the IntersectionObserver never sees. */
+.hive-motion-off,
+.hive-motion-off .bee-eyes,
+.hive-motion-off .bee-z {
+  animation-play-state: paused !important;
+}
+body.hive-doc-hidden .hive-motion,
+body.hive-doc-hidden .hive-bee-svg .bee-eyes,
+body.hive-doc-hidden .hive-bee-svg .bee-z {
+  animation-play-state: paused !important;
+}
+/* GEN-24.1: motion stays frozen until the first render has settled
+   and the shell adds body.hive-booted (post-boot enable) — first
+   paint never depends on the animation stack. */
+body:not(.hive-booted) .hive-bee-svg.hive-motion,
+body:not(.hive-booted) .hive-bee-svg .bee-eyes,
+body:not(.hive-booted) .hive-bee-svg .bee-z {
+  animation-play-state: paused !important;
+}
+.hive-bee-svg .bee-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes hive-blink {
+  0%, 91%, 100% { transform: scaleY(1); }
+  94.5% { transform: scaleY(0.12); }
+  98% { transform: scaleY(1); }
+}
+.hive-bee-svg.bee-face-neutral .bee-eyes,
+.hive-bee-svg.bee-face-waiting .bee-eyes {
+  animation: hive-blink 4.8s var(--ease-inout) infinite;
+}
+.hive-bee-svg .bee-z {
+  font-family: var(--hdl-font-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 13px;
+  fill: #2a1d05;
+  animation: hive-z-float 2.8s var(--ease-inout) infinite alternate;
+}
+@keyframes hive-z-float {
+  from { transform: translateY(0); opacity: 0.45; }
+  to { transform: translateY(-1.6px); opacity: 0.85; }
+}
+.hive-display-title {
+  font-family: var(--hdl-font-display);
+  font-optical-sizing: auto;
+  font-size: 20px;
+  font-weight: 640;
+  letter-spacing: 0;
+}
+.hive-bee-empty {
+  position: relative;
+  overflow: hidden;
+}
+.hive-bee-empty > *:not(.hive-comb) {
+  position: relative;
+}
+
+/* ---------- Saya profile card (brand surface) ---------- */
+.wx-mobile .me-profile-card.hive-profile-card {
+  align-items: center;
+  gap: 14px;
+}
+.wx-mobile .me-profile-card.hive-profile-card::before {
+  display: none;
+}
+.hive-profile-bee {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  background: var(--hdl-amber);
+  clip-path: polygon(25% 3%, 75% 3%, 97% 50%, 75% 97%, 25% 97%, 3% 50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hive-profile-bee .hive-bee-svg {
+  width: 78%;
+  height: 78%;
+}
+.wx-mobile .me-profile-name.hive-profile-name {
+  font-family: var(--hdl-font-display);
+  font-optical-sizing: auto;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.hive-profile-sub {
+  position: relative;
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--hdl-sub);
+}
+
+/* Group mode is a fact now, not a switch (Review/A2A retired). */
+.hive-mode-static {
+  cursor: default;
+}
+
+/* GEN-24.1: per-surface render fallback (error containment) — a
+   calm placeholder that keeps the shell standing when one surface
+   fails, instead of an empty #app. */
+.hive-render-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 180px;
+  padding: 32px 24px;
+  text-align: center;
+}
+.hive-render-fallback-title {
+  font-family: var(--hdl-font-display);
+  font-size: 17px;
+  font-weight: 640;
+  color: var(--hdl-text);
+}
+.hive-render-fallback-desc {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hdl-sub);
+  max-width: 260px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-bee-svg.hive-motion,
+  .hive-bee-svg.bee-face-neutral .bee-eyes,
+  .hive-bee-svg.bee-face-waiting .bee-eyes,
+  .hive-bee-svg .bee-z {
+    animation: none !important;
+  }
+  .wx-mobile .mobile-nav-item:active,
+  .wx-mobile .hive-plus-btn:active,
+  .hive-need-row:active {
+    transform: none;
+  }
+}
+
+/* ================= GEN-25: Akun hero + quota trend + updater banner ====== */
+
+/* ---------- Akun & Kuota hero (HDL K2: hexagon pool ring) ---------- */
+.hive-quota-hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 16px 10px;
+  padding: 14px 16px;
+  border-radius: var(--hdl-r-xl);
+  background: var(--hdl-surface);
+  box-shadow: var(--hdl-shadow-card);
+}
+.hive-comb-hero {
+  top: 0;
+  right: 0;
+  width: 170px;
+  height: 120px;
+  background-position: top right;
+  -webkit-mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+  mask-image: radial-gradient(120% 120% at 88% 8%, #000 25%, transparent 72%);
+}
+.hive-hero-ring {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  flex: none;
+}
+.hive-hero-ring svg {
+  display: block;
+  width: 92px;
+  height: 92px;
+}
+.hive-hex-track {
+  fill: none;
+  stroke: var(--hdl-elevated);
+  stroke-width: 9;
+  stroke-linejoin: round;
+}
+.hive-hex-arc {
+  fill: none;
+  stroke: var(--hdl-amber);
+  stroke-width: 9;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 8px rgba(245, 166, 35, 0.45));
+}
+.hive-hero-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.hive-hero-num {
+  font-family: var(--hdl-font-display);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--hdl-text);
+}
+.hive-hero-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hdl-sub);
+}
+.hive-hero-text {
+  position: relative;
+  min-width: 0;
+}
+.hive-hero-t1 {
+  font-family: var(--hdl-font-display);
+  font-size: 20px;
+  font-weight: 640;
+  line-height: 1.3;
+  color: var(--hdl-text);
+}
+.hive-hero-t2 {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hdl-sub);
+}
+
+/* ---------- Quota trend card ---------- */
+.hive-trend-card {
+  margin: 0 16px 10px;
+  padding: 12px 16px 10px;
+  border-radius: var(--hdl-r-lg);
+  background: var(--hdl-surface);
+  box-shadow: var(--hdl-shadow-card);
+}
+.hive-trend-head {
+  display: flex;
+  align-items: baseline;
+  margin-bottom: 10px;
+}
+.hive-trend-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--hdl-text);
+}
+.hive-trend-sub {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--hdl-muted);
+}
+.hive-trend-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.hive-trend-grid {
+  stroke: var(--hdl-line);
+  stroke-width: 1;
+}
+.hive-trend-line {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+.hive-trend-pool {
+  stroke: var(--hdl-amber);
+  stroke-width: 2.6;
+  opacity: 1;
+}
+.hive-trend-dot {
+  stroke: var(--hdl-surface);
+  stroke-width: 1.6;
+}
+.hive-trend-pooldot {
+  fill: var(--hdl-amber);
+  stroke: var(--hdl-surface);
+  stroke-width: 1.6;
+}
+.hive-trend-days {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 2px 0;
+  font-size: 11px;
+  color: var(--hdl-muted);
+}
+.hive-trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 9px;
+}
+.hive-trend-leg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--hdl-sub);
+}
+.hive-trend-leg i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--hdl-r-pill);
+  display: block;
+  flex: none;
+}
+.hive-trend-leg-name {
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hive-trend-spark {
+  width: 54px;
+  height: 16px;
+  flex: none;
+}
+.hive-trend-sparkline {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hive-trend-leg b {
+  font-weight: 700;
+  color: var(--hdl-text);
+  font-variant-numeric: tabular-nums;
+}
+.hive-trend-empty {
+  padding: 10px 2px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--hdl-sub);
+  text-align: center;
+}
+
+/* ---------- Saya updater banner ---------- */
+.hive-upd-banner {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border-radius: var(--hdl-r-xl);
+  background: var(--hdl-elevated);
+  box-shadow: var(--hdl-shadow-card);
+  border: 1px solid rgba(245, 166, 35, 0.35);
+}
+.hive-upd-bee {
+  flex: none;
+  width: 46px;
+  height: 46px;
+}
+.hive-upd-bee .hive-brand-bee {
+  width: 46px;
+  height: 46px;
+  margin: 0;
+}
+.hive-upd-main {
+  flex: 1;
+  min-width: 0;
+}
+.hive-upd-title {
+  font-family: var(--hdl-font-display);
+  font-size: 15px;
+  font-weight: 640;
+  line-height: 1.3;
+  color: var(--hdl-text);
+}
+.hive-upd-notes {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hdl-sub);
+  white-space: pre-line;
+}
+.hive-upd-note {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hdl-sub);
+}
+.hive-upd-err {
+  color: var(--hdl-bad);
+}
+.hive-upd-btn {
+  margin-top: 10px;
+}
+.hive-upd-dismiss {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--hdl-r-pill);
+  background: transparent;
+  color: var(--hdl-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hive-upd-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.hive-upd-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--hdl-r-sm);
+  background: var(--hdl-well);
+  overflow: hidden;
+}
+.hive-upd-fill {
+  height: 100%;
+  border-radius: var(--hdl-r-sm);
+  background: var(--hdl-amber);
+  transition: width var(--dur-fast) var(--hdl-ease);
+}
+.hive-upd-fill.indeterminate {
+  width: 40% !important;
+  animation: hive-upd-slide 1.1s var(--ease-inout) infinite alternate;
+}
+@keyframes hive-upd-slide {
+  from { transform: translateX(-30%); }
+  to { transform: translateX(160%); }
+}
+.hive-upd-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hdl-text);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+
+/* ============================================================
+   GEN-26 — the gen-25 audit's 12 fixes + fold-ins #13/#14.
+   One consolidated block (later rules win at equal specificity):
+   K1/K2 strip, K3 group diet, K4 one update row, K5/#14 account
+   page, N1 mode switch, N2 capsule clearance, N3 one badge,
+   T1/T2/T3 Perlu kamu, T4 touch sweep, T5 trend, T6 Saya tiles,
+   S1 avatars, S3 Fraunces titles, S4/S5 neutral tints, S6 radius
+   consolidation on the touched surfaces, #13 quick-menu clamp.
+   ============================================================ */
+
+/* ---- K1/K2: strip — hexagon ring, tighter box, merged need line ---- */
+.hive-strip {
+  margin: 10px 16px 2px;
+  padding: 12px 14px;
+  border-radius: var(--hdl-r-lg);
+}
+.hive-strip-hex-track {
+  fill: none;
+  stroke: var(--hdl-elevated);
+  stroke-width: 4.5;
+}
+:root:not([data-theme="dark"]) .hive-strip-hex-track {
+  stroke: var(--hdl-well);
+}
+.hive-strip-hex-arc {
+  fill: none;
+  stroke: var(--hdl-amber);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hive-strip-ring svg {
+  transform: none;
+}
+.hive-strip-need {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 2px 0;
+  min-height: 44px;
+  border: none;
+  border-top: 1px solid var(--hdl-line);
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--hdl-sub);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hive-strip-need:active {
+  transform: scale(0.99);
+}
+
+/* ---- S8/redo rows: flat list, hairline dividers, quota right ---- */
+.wx-mobile .wx-mob-chat-list {
+  padding: 2px 0 18px;
+  gap: 0;
+}
+.wx-mobile .wx-mob-chat-row {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 10px 16px;
+  box-shadow: inset 0 -1px 0 var(--hive-line);
+}
+.wx-mobile .wx-mob-chat-row.active {
+  background: var(--hive-elevated);
+  border-color: transparent;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hive-row-quota {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hive-muted);
+  white-space: nowrap;
+}
+
+/* ---- N2: scroll content always clears the floating capsule ---- */
+.wx-mobile .mobile-im-scroll {
+  padding-bottom: calc(var(--hive-safe-bottom) + 104px);
+  scroll-padding-bottom: calc(var(--hive-safe-bottom) + 104px);
+}
+.wx-mobile .me-scroll-content,
+.wx-mobile .qq-group-list {
+  padding-bottom: calc(var(--hive-safe-bottom) + 128px);
+}
+
+/* ---- N1/T4: mode switch is a real target; ⚡ is gone from labels ---- */
+.wx-mobile .wx-mode-seg {
+  min-height: 44px;
+  padding: 3px;
+  align-items: stretch;
+}
+.wx-mobile .wx-mode-seg .wx-mode-opt {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+/* ---- T4: touch sweep ---- */
+.wx-mobile .mobile-chat-back-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  font-size: 20px;
+}
+.wx-mobile .hive-me-back {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+}
+.wx-mobile .hive-send-round {
+  width: 44px;
+  height: 44px;
+}
+.wx-mobile .qq-head-add-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+}
+.wx-mobile .qq-head-manage-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+}
+.wx-mobile .action-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.wx-mobile .hive-acc-btn {
+  min-height: 44px;
+}
+.hive-hdr2-avatar > .hive-hex {
+  width: 36px;
+  height: 36px;
+}
+
+/* ---- T1/T2/T3: Perlu kamu — decision-only sheet, neutral cards ---- */
+#v6ov.ny-mode .tb {
+  display: none;
+}
+#v6ov .ti {
+  font-family: var(--font-display);
+}
+.ny-sec-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--hive-ink, inherit);
+}
+#v6ov .hive-approval-card.ny-approval {
+  background: var(--hive-surface) !important;
+  border: 1px solid var(--hive-line) !important;
+  color: var(--hive-ink) !important;
+  border-radius: var(--hdl-r-lg) !important;
+  padding: 14px !important;
+  box-shadow: var(--hdl-shadow-card) !important;
+}
+#v6ov .ny-approval .direct-approval-title {
+  color: var(--hive-ink);
+}
+#v6ov .ny-approval .direct-approval-summary {
+  color: var(--hive-ink);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+#v6ov .ny-approval .direct-approve-action-btn,
+#v6ov .ny-card .v6-btn {
+  min-height: 48px;
+}
+#v6ov .ny-approval .direct-approval-actions {
+  flex-wrap: nowrap;
+}
+#v6ov .ny-approval .direct-approve-action-btn {
+  flex: 1 1 0;
+}
+.ny-open-link {
+  margin-top: 10px;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--hive-amber-strong, #d98e0b);
+  cursor: pointer;
+  text-align: left;
+}
+:root[data-theme="dark"] .ny-open-link {
+  color: var(--hive-amber);
+}
+#v6ov .ny-card {
+  border-radius: var(--hdl-r-lg);
+  padding: 12px 14px;
+}
+/* in-chat approval buttons join the 44px floor too */
+.hive-approval-card .direct-approve-action-btn {
+  min-height: 44px;
+}
+
+/* ---- K3: group sub-header line; ••• loses its amber frame (S5) ---- */
+.hive-team-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--hive-line);
+  background: var(--hive-canvas);
+  min-height: 34px;
+}
+.hive-team-mode {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--hdl-r-pill);
+  background: color-mix(in srgb, var(--hive-amber, #f5a623) 12%, transparent);
+  color: var(--hive-amber-strong, #d98e0b);
+}
+:root[data-theme="dark"] .hive-team-mode {
+  color: var(--hive-amber);
+}
+.hive-team-line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--hive-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wx-mobile .wx-mob-group-header .wx-hdr-btn {
+  border-color: transparent;
+}
+.wx-mobile .wx-mob-group-header .wx-hdr-btn.active {
+  border-color: transparent;
+  background: var(--hive-elevated);
+}
+/* S4: the static "Paralel" pill takes Hive amber tint, not framework blue */
+.hive-mode-static {
+  background: color-mix(in srgb, var(--hive-amber, #f5a623) 12%, transparent) !important;
+  border-color: transparent !important;
+  color: var(--hive-amber-strong, #d98e0b) !important;
+}
+:root[data-theme="dark"] .hive-mode-static {
+  color: var(--hive-amber) !important;
+}
+/* S1: group grid bee cells */
+.wx-gg-cell.bee {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.wx-gg-cell.bee svg {
+  width: 88%;
+  height: 88%;
+}
+
+/* ---- T5: trend axis labels ---- */
+.hive-trend-axis {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--hive-subtle);
+}
+
+/* ---- T6: Saya hub tiles — every row gets its colour box ---- */
+[data-hive-panel="needsyou"] .me-cell-icon { background: #ff9500; color: #fff; }
+[data-hive-panel="media"] .me-cell-icon { background: #af52de; color: #fff; }
+[data-hive-panel="avatars"] .me-cell-icon { background: #e85d9e; color: #fff; }
+[data-hive-panel="server"] .me-cell-icon { background: #5e7a99; color: #fff; }
+[data-me-page="akun"] .me-cell-icon { background: #3390ec; color: #fff; }
+[data-me-page="tampilan"] .me-cell-icon { background: #5856d6; color: #fff; }
+[data-me-page="data"] .me-cell-icon { background: #34c759; color: #fff; }
+[data-me-page="notifikasi"] .me-cell-icon { background: #ff3b30; color: #fff; }
+[data-me-page="lanjutan"] .me-cell-icon { background: #8e8e93; color: #fff; }
+#hive-check-update-btn .me-cell-icon { background: #32ade6; color: #fff; }
+
+/* ---- S3: sheet + modal titles speak Fraunces like the tabs ---- */
+.modal-title {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* ---- K5/#14: account form is a full page on mobile ---- */
+.wx-mobile .inline-modal:has(> .hive-acct-page) {
+  padding: 0;
+}
+.wx-mobile .hive-sheet-card.hive-acct-page {
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow-y: auto;
+  animation: none;
+}
+.hive-acc-idcard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: var(--hdl-r-lg);
+  background: var(--hive-elevated);
+}
+.hive-acc-idname {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  color: var(--hive-ink);
+}
+.hive-acc-idsub {
+  font-size: 13px;
+  color: var(--hive-muted);
+  margin-top: 2px;
+}
+.hive-adv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 14px;
+  padding: 0 14px;
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hdl-r-md);
+  background: var(--hive-surface);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hive-ink);
+  cursor: pointer;
+}
+.hive-adv-chev {
+  font-size: 17px;
+  color: var(--hive-muted);
+}
+.hive-adv-body {
+  padding-top: 4px;
+}
+.hive-acct-more {
+  margin-top: 10px;
+}
+.hive-acct-more summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--hive-ink);
+  cursor: pointer;
+  list-style: none;
+}
+.hive-acct-more summary::-webkit-details-marker {
+  display: none;
+}
+.hive-acct-more summary::after {
+  content: "›";
+  margin-left: auto;
+  font-size: 17px;
+  color: var(--hive-muted);
+}
+
+/* ---- #13: the Obrolan "+" menu can never outgrow the screen ----
+   It renders inside the header, so it goes fixed: anchored under
+   the header, capped above the nav capsule, internally scrollable
+   with pan-y touch — every entry reachable on any screen height. */
+.wx-mobile .mobile-quick-menu {
+  position: fixed;
+  top: calc(var(--hive-safe-top) + 60px);
+  right: 12px;
+  max-height: calc(100vh - 168px);
+  max-height: calc(100dvh - 168px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  z-index: 60;
+}
+
+/* ---- GEN-26.1 corrections (harness-measured) ----
+   - The account page must also reclaim the overlay's 56px top
+     inset (upstream .inline-modal starts below the desktop header
+     zone) or "full page" stops 56px short.
+   - Fraunces lives in --hdl-font-display; --font-display was
+     redefined to Inter by the OpenBot palette block.
+   - Strip: shave padding so ring + merged need line land at ~118px. */
+.wx-mobile .inline-modal:has(> .hive-acct-page) {
+  inset: 0;
+  padding: 0;
+}
+#v6ov .ti,
+.modal-title {
+  font-family: var(--hdl-font-display);
+}
+.hive-strip {
+  padding: 8px 14px;
+}
+.hive-strip-need {
+  margin-top: 2px;
+  padding-top: 6px;
+}
+
+/* =====================================================================
+   GEN-29 — WAVE 1 POLISH (POLISH_PLAN_GEN29): motion tokens in force,
+   spatial navigation (B2), press states (B3), scroll manners (B4),
+   and the X-style raised glossy-glass dock (Adam fold-in).
+   ===================================================================== */
+:root {
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 280ms;
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-inout: cubic-bezier(0.2, 0.8, 0.25, 1);
+  --ease-bee: cubic-bezier(0.28, 0.9, 0.32, 1.18);
+  --hive-dock-clear: calc(var(--hive-safe-bottom) + 108px);
+}
+
+/* ---------- B2: spatial navigation ---------- */
+@keyframes hive-view-tab-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hive-view-push-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes hive-view-pop-in {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.wx-mobile .mobile-im-body.hive-view-tab {
+  animation: hive-view-tab-in var(--dur-base) var(--ease-inout);
+}
+.wx-mobile .mobile-im-body.hive-view-push {
+  animation: hive-view-push-in var(--dur-base) var(--ease-out);
+}
+.wx-mobile .mobile-im-body.hive-view-pop {
+  animation: hive-view-pop-in var(--dur-base) var(--ease-out);
+}
+/* push surfaces: Direct chat modal (entrance gated by animate-in) and
+   the group stage (class set by main.ts on entry only) */
+.wx-mobile .inline-modal.animate-in .cue-direct-modal {
+  animation: hive-view-push-in var(--dur-base) var(--ease-out);
+}
+.wx-mobile .group-chat-stage.hive-enter-push {
+  animation: hive-view-push-in var(--dur-base) var(--ease-out);
+}
+
+/* ---------- B3: press states everywhere ---------- */
+.wx-mobile {
+  -webkit-tap-highlight-color: transparent;
+}
+.wx-mobile .hive-strip:active,
+.wx-mobile .hive-choice-chip:active,
+.wx-mobile .qq-account-row:active,
+.wx-mobile .wx-contact-row:active {
+  background: var(--hive-elevated);
+}
+.wx-mobile .ghost-icon-btn:active,
+.wx-mobile .hive-icon-btn:active {
+  transform: scale(0.92);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.wx-mobile .hive-seg button:active,
+.wx-mobile .wx-filter-pill:active,
+.wx-mobile .chat-filter-pill:active {
+  transform: scale(0.96);
+}
+
+/* ---------- B4: scroll manners ---------- */
+.wx-mobile .mobile-im-scroll,
+.wx-mobile .group-messages,
+.wx-mobile .inline-modal,
+.wx-mobile .mobile-quick-menu {
+  overscroll-behavior: contain;
+}
+.wx-mobile .mobile-shell.hive-scrolled .mobile-im-header {
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+}
+:root:not([data-theme="dark"]) .wx-mobile .mobile-shell.hive-scrolled .mobile-im-header {
+  box-shadow: 0 8px 20px rgba(60, 45, 10, 0.1);
+}
+.wx-mobile .mobile-im-header {
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* ---------- FOLD-IN (Adam): raised glossy-glass dock, X-style ----------
+   Exactly ONE backdrop-filter layer: the capsule itself. The sheen is
+   a plain gradient (no second blur), blur radius modest (14px), and
+   the gen-24.1 first-paint protections are untouched (no animation is
+   attached to the dock; the glass is a static filter). Scroll areas
+   keep enough bottom clearance that the raised capsule never covers
+   the last row's actions. */
+.wx-mobile .mobile-bottom-nav {
+  left: 16px;
+  right: 16px;
+  bottom: calc(var(--hive-safe-bottom) + 16px);
+  border-radius: var(--hdl-r-pill);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.52));
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 18px 38px rgba(31, 28, 20, 0.2),
+    0 4px 12px rgba(31, 28, 20, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -10px 18px rgba(255, 255, 255, 0.12);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav {
+  background: linear-gradient(180deg, rgba(52, 53, 62, 0.62), rgba(24, 24, 30, 0.58));
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 20px 42px rgba(0, 0, 0, 0.5),
+    0 4px 14px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -10px 18px rgba(255, 255, 255, 0.05);
+}
+/* specular sheen over the top half — gradient only, NOT a blur layer */
+.wx-mobile .mobile-bottom-nav::before {
+  display: block;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 55%);
+}
+:root[data-theme="dark"] .wx-mobile .mobile-bottom-nav::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%);
+}
+.wx-mobile .mobile-nav-item {
+  border-radius: var(--hdl-r-pill);
+}
+/* clearance for the raised capsule (was safe + 96px) */
+.wx-mobile .mobile-im-scroll {
+  padding-bottom: var(--hive-dock-clear);
+  scroll-padding-bottom: var(--hive-dock-clear);
+}
+
+/* reduced motion / hemat gerak: new entrances join the existing list */
+@media (prefers-reduced-motion: reduce) {
+  .wx-mobile .mobile-im-body.hive-view-tab,
+  .wx-mobile .mobile-im-body.hive-view-push,
+  .wx-mobile .mobile-im-body.hive-view-pop,
+  .wx-mobile .inline-modal.animate-in .cue-direct-modal,
+  .wx-mobile .group-chat-stage.hive-enter-push {
+    animation: none;
+  }
+}
+
+/* =====================================================================
+   GEN-30 — SAFE-AREA SYSTEM (Priority 1) + POLISH WAVE 2 (A3/A4/A6/A7)
+   ---------------------------------------------------------------------
+   Priority 1: the app draws edge-to-edge, so system-bar insets are the
+   ONLY thing keeping content out from under the status bar and the
+   phone's navigation bar. Before gen-30 those insets were consumed as
+   raw env() in ~33 scattered places with magic-number floors, and
+   several surfaces (the account page above all) consumed nothing at
+   all — its Batal/Simpan footer sat at the very end of a 100dvh
+   scroll card, half under the nav bar, with no in-app way back.
+   Now: MainActivity publishes the REAL WindowInsets as inline
+   --hive-safe-* properties on <html> (document-start script + live
+   pushes); the :root rules below are the env() fallback for desktop
+   and older WebViews. Every surface consumes only these variables.
+   ===================================================================== */
+:root {
+  --hive-safe-top: env(safe-area-inset-top, 0px);
+  --hive-safe-right: env(safe-area-inset-right, 0px);
+  --hive-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --hive-safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* Every mobile modal card is bottom-anchored: the card's background
+   may run to the screen edge, but its CONTENT ends above the nav bar.
+   (The account page is excluded — it has its own sticky action bar.) */
+.wx-mobile .inline-modal .modal-card:not(.hive-acct-page) {
+  padding-bottom: calc(16px + var(--hive-safe-bottom));
+}
+/* Hive feature panels (Perlu kamu, Media, Server, Foto Akun): the
+   sheet hugs the screen bottom, so its scroll body needs the inset. */
+#v6ov .pn {
+  padding-bottom: var(--hive-safe-bottom);
+}
+
+/* ---- Pengaturan akun / Tambah akun: a real page, never a trap ---- */
+/* The card's own top/bottom padding goes away: the sticky topbar and
+   the sticky action bar carry the safe-area padding themselves, so
+   they stay flush and fully visible at both scroll ends. */
+.wx-mobile .hive-sheet-card.hive-acct-page {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.wx-mobile .hive-acct-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 -16px;
+  padding: calc(var(--hive-safe-top) + 8px) 16px 8px;
+  background: var(--hive-surface);
+  border-bottom: 1px solid var(--hive-line);
+}
+.wx-mobile .hive-acct-topbar .modal-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.wx-mobile .hive-acct-back {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  margin-left: -12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--hive-ink);
+  border-radius: var(--hdl-r-pill);
+  cursor: pointer;
+}
+.wx-mobile .hive-acct-back:active {
+  background: var(--hive-elevated);
+}
+/* The footer keeps the account actions (Hapus, Sematkan, ...) in the
+   flow; Batal/Simpan live in their own sticky action bar that pins to
+   the card's bottom edge with the nav-bar inset inside its padding —
+   it can never slide under the system bar again. */
+.wx-mobile .hive-acct-page .modal-footer {
+  margin-bottom: 14px;
+}
+.wx-mobile .hive-acct-actionbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  gap: 8px;
+  margin: auto -16px 0;
+  padding: 10px 16px calc(10px + var(--hive-safe-bottom));
+  background: var(--hive-surface);
+  border-top: 1px solid var(--hive-line);
+}
+.wx-mobile .hive-acct-actionbar .btn {
+  flex: 1;
+}
+/* A7: section rhythm on the spacing scale (fields 16, the Lanjutan
+   disclosure set off by 24) */
+.wx-mobile .hive-acct-page .modal-field {
+  margin-bottom: 16px;
+}
+.wx-mobile .hive-acct-page .hive-adv-row {
+  margin-top: 24px;
+}
+.wx-mobile .hive-adv-chev {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---- A3: ONE input component (48px, radius 12, padding 14, amber
+   2px focus ring) for every form surface: account settings, add
+   account, search, sheets ---- */
+.wx-mobile .modal-input {
+  height: 48px;
+  padding: 0 14px;
+  border-radius: var(--hdl-r-md);
+  font-size: 14px;
+  /* Modal cards are flex columns: a field that is a direct flex child
+     used to get SHRUNK by the overflowing card (the account page's
+     name field rendered 18px tall). Kit fields never shrink. */
+  flex: none;
+}
+.wx-mobile .modal-textarea {
+  padding: 12px 14px;
+  border-radius: var(--hdl-r-md);
+  font-size: 14px;
+  line-height: 1.5;
+  flex: none;
+}
+/* Same protection for every direct child of the scrolling sheet /
+   account-page cards: in a scroll container, shrinking is never the
+   wanted behaviour. */
+.wx-mobile .hive-sheet-card > *,
+.wx-mobile .hive-acct-page > * {
+  flex-shrink: 0;
+}
+.wx-mobile .modal-input:focus,
+.wx-mobile .modal-textarea:focus {
+  border-color: var(--hive-amber);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.45);
+  background: var(--hive-surface);
+}
+.wx-mobile .wx-mob-search-bar {
+  height: 48px;
+}
+.wx-mobile .mobile-search-input {
+  font-size: 14px;
+}
+
+/* ---- A4: ONE button + sheet kit on mobile surfaces ----
+   Modal/sheet buttons are 48px with the kit radius (the legacy .btn
+   was 33px — a desktop size that made sheets feel tappable-poor).
+   Sheets get the kit handle; titles already speak Fraunces (gen-26). */
+.wx-mobile .inline-modal .btn {
+  min-height: 48px;
+  height: auto;
+  border-radius: var(--hdl-r-md);
+  font-size: 14px;
+  padding: 0 16px;
+}
+.wx-mobile .inline-modal .btn.mini-test-btn {
+  min-height: 40px;
+  font-size: 13px;
+}
+.wx-mobile .hive-sheet-card:not(.hive-acct-page)::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hive-line);
+  margin: 2px auto 10px;
+  flex: none;
+}
+
+/* ---- A6: group avatars speak hexagon everywhere ----
+   Chat-list group rows get a single hexagon bee + member-count badge
+   (renderGroupAvatarGrid); group message avatars and the Akun-tab
+   member stack are clipped to the same pointy-top hexagon. */
+.hive-group-hex {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.hive-group-count {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: var(--hdl-r-pill);
+  background: var(--hive-amber);
+  color: #241a02;
+  border: 2px solid var(--list-bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.group-msg-avatar,
+.group-msg-avatar-btn .avatar,
+.group-avatar-stack .avatar {
+  clip-path: polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+}
